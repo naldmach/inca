@@ -1,17 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, Clock, Mail, MapPin, Phone } from "lucide-react";
+import ContactForm from "@/components/ContactForm";
 
 export const metadata: Metadata = {
   title: "Contact",
   description:
     "Questions about a stay, a booking or hosting with InCA Homes? Send a message or reach us by email or phone.",
 };
-
-const inputClass =
-  "w-full rounded-xl border border-sand-300 bg-sand-50 px-4 py-3 text-gray-900 placeholder:text-gray-400 transition focus:border-primary-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-200";
-
-const labelClass = "mb-2 block text-sm font-semibold text-ink-800";
 
 export default function ContactPage() {
   const channels = [
@@ -124,78 +120,7 @@ export default function ContactPage() {
                 Tell us which unit and dates you have in mind, if you know them.
               </p>
 
-              <form className="mt-8 space-y-5">
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                  <div>
-                    <label htmlFor="firstName" className={labelClass}>
-                      First name
-                    </label>
-                    <input
-                      type="text"
-                      id="firstName"
-                      name="firstName"
-                      className={inputClass}
-                      placeholder="Juan"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="lastName" className={labelClass}>
-                      Last name
-                    </label>
-                    <input
-                      type="text"
-                      id="lastName"
-                      name="lastName"
-                      className={inputClass}
-                      placeholder="Dela Cruz"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="email" className={labelClass}>
-                    Email
-                  </label>
-                  <input
-                    type="email"
-                    id="email"
-                    name="email"
-                    className={inputClass}
-                    placeholder="you@example.com"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="subject" className={labelClass}>
-                    Subject
-                  </label>
-                  <input
-                    type="text"
-                    id="subject"
-                    name="subject"
-                    className={inputClass}
-                    placeholder="Booking question, hosting, payment..."
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="message" className={labelClass}>
-                    Message
-                  </label>
-                  <textarea
-                    id="message"
-                    name="message"
-                    rows={6}
-                    className={inputClass}
-                    placeholder="Hi! I'd like to ask about..."
-                  ></textarea>
-                </div>
-
-                <button type="submit" className="btn-primary w-full py-3.5 text-base">
-                  Send message
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </form>
+              <ContactForm />
             </div>
           </div>
         </div>
