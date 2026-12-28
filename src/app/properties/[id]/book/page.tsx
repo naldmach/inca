@@ -4,6 +4,7 @@ import { use, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { countNights } from "@/lib/payments";
+import { localToday, validStay } from "@/lib/dates";
 
 interface Property {
   id: number;
@@ -55,6 +56,20 @@ export default function BookPropertyPage({
   useEffect(() => {
     load();
   }, [load]);
+
+  // Start from the dates and guests picked in the search, if any
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const today = localToday();
+    const inDate = params.get("checkIn");
+    const outDate = params.get("checkOut");
+    if (validStay(inDate, outDate, today)) {
+      setCheckIn(inDate as string);
+      setCheckOut(outDate as string);
+    }
+    const g = Number(params.get("guests"));
+    if (Number.isInteger(g) && g >= 1 && g <= 20) setGuests(g);
+  }, []);
 
   const nights = checkIn && checkOut ? countNights(checkIn, checkOut) : 0;
   const total = property ? Number(property.price) * nights : 0;

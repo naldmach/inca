@@ -2,7 +2,8 @@
 
 import { useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
-import { MapPin, Search, Users } from "lucide-react";
+import { CalendarDays, MapPin, Search, Users } from "lucide-react";
+import { addDays, localToday, nightsBetween } from "@/lib/dates";
 
 export type Place = {
   city: string;
@@ -36,6 +37,9 @@ export default function HomeSearch({ places }: { places: Place[] }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [guests, setGuests] = useState("");
+  const [checkIn, setCheckIn] = useState("");
+  const [checkOut, setCheckOut] = useState("");
+  const today = localToday();
   const [triedEmpty, setTriedEmpty] = useState(false);
 
   const matches = useMemo(() => {
@@ -55,7 +59,11 @@ export default function HomeSearch({ places }: { places: Place[] }) {
   // With no listings to suggest from, any typed place is accepted
   const whereDone = places.length > 0 ? chosen !== null : query.trim() !== "";
   const guestsDone = guests !== "";
-  const ready = whereDone && guestsDone;
+  const checkInDone = checkIn !== "" && checkIn >= today;
+  const checkOutDone =
+    checkOut !== "" && checkInDone && nightsBetween(checkIn, checkOut) >= 1;
+  const datesDone = checkInDone && checkOutDone;
+  const ready = whereDone && datesDone && guestsDone;
 
   function pick(place: Place) {
     setQuery(place.city);
@@ -90,25 +98,39 @@ export default function HomeSearch({ places }: { places: Place[] }) {
     }
     const params = new URLSearchParams({
       city: chosen ? chosen.city : query.trim(),
+      checkIn,
+      checkOut,
       guests,
     });
     router.push(`/properties?${params.toString()}`);
   }
 
+  const missing: string[] = [];
+  if (!whereDone) missing.push("where you're going");
+  if (!datesDone) missing.push("your dates");
+  if (!guestsDone) missing.push("how many guests");
+
   let hint = "";
-  if (!whereDone && !guestsDone) hint = "Choose where you're going and how many guests.";
-  else if (!whereDone)
-    hint =
-      query.trim() && places.length > 0
-        ? "Pick a place from the list so we can find stays there."
-        : "Choose where you're going.";
-  else if (!guestsDone) hint = "Choose how many guests.";
+  if (!whereDone && query.trim() && places.length > 0 && missing.length === 1)
+    hint = "Pick a place from the list so we can find stays there.";
+  else if (checkIn && checkOut && checkInDone && !checkOutDone)
+    hint = "Check-out has to be at least one night after check-in.";
+  else if (missing.length > 0) {
+    const list =
+      missing.length === 1
+        ? missing[0]
+        : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
+    hint = `Choose ${list}.`;
+  } else {
+    const n = nightsBetween(checkIn, checkOut);
+    hint = `${n} ${n === 1 ? "night" : "nights"}`;
+  }
 
   return (
-    <div className="mt-10 max-w-3xl">
+    <div className="mt-10 max-w-5xl">
       <form
         onSubmit={onSubmit}
-        className="grid grid-cols-1 gap-2 rounded-3xl bg-white p-2 shadow-lift md:grid-cols-[1.4fr_1fr_auto]"
+        className="grid grid-cols-1 gap-2 rounded-3xl bg-white p-2 shadow-lift md:grid-cols-2 lg:grid-cols-[1.4fr_1fr_1fr_1fr_auto]"
       >
         <div className="relative">
           <label
@@ -189,7 +211,54 @@ export default function HomeSearch({ places }: { places: Place[] }) {
         </div>
 
         <label
-          className={`flex items-center rounded-2xl px-4 py-2 hover:bg-sand-50 md:border-l md:border-sand-200 ${
+          className={`flex items-center rounded-2xl px-4 py-2 hover:bg-sand-50 lg:border-l lg:border-sand-200 ${
+            triedEmpty && !checkInDone ? "ring-2 ring-primary-300" : ""
+          }`}
+        >
+          <CalendarDays className="mr-3 h-5 w-5 shrink-0 text-primary-600" />
+          <span className="flex w-full flex-col">
+            <span className="text-xs font-semibold text-ink-900">Check in</span>
+            <input
+              type="date"
+              min={today}
+              value={checkIn}
+              onChange={(e) => {
+                const value = e.target.value;
+                setCheckIn(value);
+                // Keep check-out after check-in
+                if (value && (!checkOut || nightsBetween(value, checkOut) < 1)) {
+                  setCheckOut(addDays(value, 1));
+                }
+              }}
+              className={`w-full border-0 bg-transparent p-0 text-sm focus:ring-0 ${
+                checkIn ? "" : "text-ink-400"
+              }`}
+            />
+          </span>
+        </label>
+
+        <label
+          className={`flex items-center rounded-2xl px-4 py-2 hover:bg-sand-50 lg:border-l lg:border-sand-200 ${
+            triedEmpty && !checkOutDone ? "ring-2 ring-primary-300" : ""
+          }`}
+        >
+          <CalendarDays className="mr-3 h-5 w-5 shrink-0 text-primary-600" />
+          <span className="flex w-full flex-col">
+            <span className="text-xs font-semibold text-ink-900">Check out</span>
+            <input
+              type="date"
+              min={checkIn ? addDays(checkIn, 1) : addDays(today, 1)}
+              value={checkOut}
+              onChange={(e) => setCheckOut(e.target.value)}
+              className={`w-full border-0 bg-transparent p-0 text-sm focus:ring-0 ${
+                checkOut ? "" : "text-ink-400"
+              }`}
+            />
+          </span>
+        </label>
+
+        <label
+          className={`flex items-center rounded-2xl px-4 py-2 hover:bg-sand-50 lg:border-l lg:border-sand-200 ${
             triedEmpty && !guestsDone ? "ring-2 ring-primary-300" : ""
           }`}
         >
@@ -219,7 +288,7 @@ export default function HomeSearch({ places }: { places: Place[] }) {
           type="submit"
           disabled={!ready}
           aria-disabled={!ready}
-          className="inline-flex items-center justify-center gap-2 rounded-2xl bg-primary-600 px-7 py-4 font-semibold text-white transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-primary-300"
+          className="inline-flex items-center justify-center gap-2 rounded-2xl bg-primary-600 px-7 py-4 md:col-span-2 lg:col-span-1 font-semibold text-white transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-primary-300"
         >
           <Search className="h-5 w-5" />
           Search stays

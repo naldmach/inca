@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { uploadPropertyImage } from "@/lib/storage";
 import { verifyToken } from "@/lib/auth";
 import { z } from "zod";
+import { isIsoDate } from "@/lib/dates";
 
 // Allowlist for the property-creation body. Unknown keys are stripped by
 // zod's default object behaviour and never reach the insert.
@@ -24,6 +25,39 @@ const propertyInputSchema = z.object({
   airbnb_id: z.string().max(255).optional(),
 });
 
+// Property ids with a pending or confirmed booking that overlaps the stay.
+// Bookings hold guest details, so they are read with the service role and
+// only the ids leave this function. If that key is missing (preview builds),
+// nothing is filtered rather than failing the search.
+async function bookedPropertyIds(
+  checkIn: string,
+  checkOut: string
+): Promise<number[]> {
+  try {
+    const admin = createAdminClient();
+    const { data, error } = await admin
+      .from("bookings")
+      .select("property_id")
+      .in("status", ["pending", "confirmed"])
+      .lt("check_in", checkOut)
+      .gt("check_out", checkIn);
+    if (error) {
+      console.error("Availability check failed:", error.message);
+      return [];
+    }
+    return Array.from(
+      new Set(
+        (data ?? [])
+          .map((row: { property_id: number | null }) => Number(row.property_id))
+          .filter((id) => Number.isFinite(id))
+      )
+    );
+  } catch (error) {
+    console.error("Availability check skipped:", error);
+    return [];
+  }
+}
+
 // Force dynamic rendering for this route
 export const dynamic = "force-dynamic";
 
@@ -37,6 +71,8 @@ export async function GET(request: NextRequest) {
   const minPrice = searchParams.get("minPrice");
   const maxPrice = searchParams.get("maxPrice");
   const guests = searchParams.get("guests");
+  const checkIn = searchParams.get("checkIn");
+  const checkOut = searchParams.get("checkOut");
   const status = searchParams.get("status") || "active"; // Default to active for public
 
   let query = supabase
@@ -49,6 +85,15 @@ export async function GET(request: NextRequest) {
   if (minPrice) query = query.gte("price", parseInt(minPrice));
   if (maxPrice) query = query.lte("price", parseInt(maxPrice));
   if (guests) query = query.gte("guests", parseInt(guests));
+
+  // With valid dates, leave out units that already have a pending or
+  // confirmed booking overlapping the stay.
+  if (isIsoDate(checkIn) && isIsoDate(checkOut) && checkOut > checkIn) {
+    const booked = await bookedPropertyIds(checkIn, checkOut);
+    if (booked.length > 0) {
+      query = query.not("id", "in", `(${booked.join(",")})`);
+    }
+  }
 
   const from = (page - 1) * limit;
   const to = from + limit - 1;

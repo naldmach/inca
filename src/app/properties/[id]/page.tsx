@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/server";
+import BookLink from "@/components/BookLink";
 
 // Comprehensive type definitions for property-related data
 interface PropertyImage {
@@ -292,12 +293,12 @@ export default async function PropertyDetailPage({
                 )}
               </dl>
 
-              <Link
-                href={`/properties/${property.id}/book`}
+              <BookLink
+                propertyId={property.id}
                 className="btn-primary mt-6 w-full py-3.5 text-base"
               >
                 Request to book
-              </Link>
+              </BookLink>
 
               <p className="mt-4 flex items-start gap-2 text-sm text-gray-600">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-ink-500" />

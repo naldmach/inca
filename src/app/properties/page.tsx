@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { MapPin, Users, SlidersHorizontal, X } from "lucide-react";
+import { CalendarDays, MapPin, Users, SlidersHorizontal, X } from "lucide-react";
+import { addDays, localToday, nightsBetween, shortDate, validStay } from "@/lib/dates";
 import PropertyCard, { type ListingSummary } from "@/components/PropertyCard";
 
 type Filters = {
@@ -9,9 +10,18 @@ type Filters = {
   minPrice: string;
   maxPrice: string;
   guests: string;
+  checkIn: string;
+  checkOut: string;
 };
 
-const emptyFilters: Filters = { city: "", minPrice: "", maxPrice: "", guests: "" };
+const emptyFilters: Filters = {
+  city: "",
+  minPrice: "",
+  maxPrice: "",
+  guests: "",
+  checkIn: "",
+  checkOut: "",
+};
 
 export default function PropertiesPage() {
   const [properties, setProperties] = useState<ListingSummary[]>([]);
@@ -29,9 +39,26 @@ export default function PropertiesPage() {
       minPrice: params.get("minPrice") || "",
       maxPrice: params.get("maxPrice") || "",
       guests: params.get("guests") || "",
+      checkIn: params.get("checkIn") || "",
+      checkOut: params.get("checkOut") || "",
     });
     setReady(true);
   }, []);
+
+  const today = localToday();
+  const hasStay = validStay(filters.checkIn, filters.checkOut, today);
+  const nights = hasStay ? nightsBetween(filters.checkIn, filters.checkOut) : 0;
+
+  // Carry the stay through to the listing and booking pages
+  const cardQuery = hasStay
+    ? new URLSearchParams({
+        checkIn: filters.checkIn,
+        checkOut: filters.checkOut,
+        ...(filters.guests ? { guests: filters.guests } : {}),
+      }).toString()
+    : filters.guests
+    ? new URLSearchParams({ guests: filters.guests }).toString()
+    : "";
 
   const fetchProperties = useCallback(async () => {
     setLoading(true);
@@ -42,6 +69,10 @@ export default function PropertiesPage() {
       if (filters.minPrice) params.append("minPrice", filters.minPrice);
       if (filters.maxPrice) params.append("maxPrice", filters.maxPrice);
       if (filters.guests) params.append("guests", filters.guests);
+      if (hasStay) {
+        params.append("checkIn", filters.checkIn);
+        params.append("checkOut", filters.checkOut);
+      }
 
       const response = await fetch(`/api/properties?${params.toString()}`);
       if (response.ok) {
@@ -58,7 +89,7 @@ export default function PropertiesPage() {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, hasStay]);
 
   useEffect(() => {
     if (ready) fetchProperties();
@@ -83,13 +114,13 @@ export default function PropertiesPage() {
             Find your perfect stay
           </h1>
           <p className="mt-3 max-w-2xl text-lg text-gray-600">
-            Every unit is booked straight with the host. Filter by city, group
-            size or budget.
+            Every unit is booked straight with the host. Filter by city, dates,
+            group size or budget.
           </p>
 
           {/* Filters */}
           <div className="mt-8 rounded-3xl border border-sand-200 bg-white p-3 shadow-card">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-[1.4fr_1fr_0.8fr_0.8fr_auto]">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3 lg:grid-cols-[1.3fr_1fr_1fr_1fr_0.8fr_0.8fr_auto]">
               <div className="relative">
                 <MapPin className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-primary-600" />
                 <input
@@ -98,6 +129,41 @@ export default function PropertiesPage() {
                   value={filters.city}
                   onChange={(e) => handleFilterChange("city", e.target.value)}
                   className={`${fieldClass} pl-10 pr-4`}
+                />
+              </div>
+
+              <div className="relative">
+                <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-primary-600" />
+                <input
+                  type="date"
+                  aria-label="Check in"
+                  min={today}
+                  value={filters.checkIn}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setFilters((prev) => ({
+                      ...prev,
+                      checkIn: value,
+                      checkOut:
+                        value &&
+                        (!prev.checkOut || nightsBetween(value, prev.checkOut) < 1)
+                          ? addDays(value, 1)
+                          : prev.checkOut,
+                    }));
+                  }}
+                  className={`${fieldClass} pl-10 pr-3`}
+                />
+              </div>
+
+              <div className="relative">
+                <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-primary-600" />
+                <input
+                  type="date"
+                  aria-label="Check out"
+                  min={filters.checkIn ? addDays(filters.checkIn, 1) : addDays(today, 1)}
+                  value={filters.checkOut}
+                  onChange={(e) => handleFilterChange("checkOut", e.target.value)}
+                  className={`${fieldClass} pl-10 pr-3`}
                 />
               </div>
 
@@ -155,7 +221,11 @@ export default function PropertiesPage() {
           <p className="mb-6 flex items-center gap-2 text-sm text-gray-600">
             <SlidersHorizontal className="h-4 w-4 text-ink-400" />
             {properties.length} {properties.length === 1 ? "stay" : "stays"}
-            {hasFilters ? " match your search" : " available"}
+            {hasStay
+              ? ` free ${shortDate(filters.checkIn)} to ${shortDate(filters.checkOut)} (${nights} ${nights === 1 ? "night" : "nights"})`
+              : hasFilters
+              ? " match your search"
+              : " available"}
           </p>
         )}
 
@@ -202,7 +272,12 @@ export default function PropertiesPage() {
         ) : (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {properties.map((property, i) => (
-              <PropertyCard key={property.id} property={property} priority={i < 3} />
+              <PropertyCard
+                key={property.id}
+                property={property}
+                priority={i < 3}
+                query={cardQuery}
+              />
             ))}
           </div>
         )}

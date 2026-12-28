@@ -17,6 +17,8 @@ export interface ListingSummary {
 interface PropertyCardProps {
   property: ListingSummary;
   priority?: boolean;
+  // Extra query string for the link, e.g. the searched dates
+  query?: string;
 }
 
 const peso = new Intl.NumberFormat("en-PH", {
@@ -25,14 +27,14 @@ const peso = new Intl.NumberFormat("en-PH", {
   maximumFractionDigits: 0,
 });
 
-export default function PropertyCard({ property, priority }: PropertyCardProps) {
+export default function PropertyCard({ property, priority, query }: PropertyCardProps) {
   const primaryImage =
     property.images?.find((img) => img.is_primary) || property.images?.[0];
   const place = property.city || property.location;
 
   return (
     <Link
-      href={`/properties/${property.id}`}
+      href={`/properties/${property.id}${query ? `?${query}` : ""}`}
       className="group block rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-4 focus-visible:ring-offset-sand-100"
     >
       <article className="card-hover h-full">
