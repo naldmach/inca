@@ -8,17 +8,38 @@ module.exports = {
   theme: {
     extend: {
       colors: {
+        // Terracotta: the action colour (buttons, links, highlights)
         primary: {
-          50: "#fff7ed",
-          100: "#ffedd5",
-          200: "#fed7aa",
-          300: "#fdba74",
-          400: "#fb923c",
-          500: "#f97316",
-          600: "#ea580c",
-          700: "#c2410c",
-          800: "#9a3412",
-          900: "#7c2d12",
+          50: "#fdf5f2",
+          100: "#fae7e0",
+          200: "#f4cbbd",
+          300: "#eba893",
+          400: "#df7f63",
+          500: "#d0603f",
+          600: "#b94a2c",
+          700: "#9a3b24",
+          800: "#7d3221",
+          900: "#672c1f",
+        },
+        // Deep sea green: the brand colour (logo, headings, dark bands)
+        ink: {
+          50: "#f0f7f6",
+          100: "#d9ebe8",
+          200: "#b4d6d1",
+          300: "#85b9b2",
+          400: "#579690",
+          500: "#3d7a75",
+          600: "#2f625f",
+          700: "#274f4d",
+          800: "#1f3f3e",
+          900: "#142d2d",
+        },
+        // Warm off-white page background
+        sand: {
+          50: "#fdfbf7",
+          100: "#faf6f0",
+          200: "#f3ebdf",
+          300: "#e8dac6",
         },
         secondary: {
           50: "#fef7f0",
@@ -70,10 +91,13 @@ module.exports = {
         },
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
+        sans: ["var(--font-sans)", "Inter", "system-ui", "sans-serif"],
+        display: ["var(--font-display)", "Georgia", "serif"],
       },
       boxShadow: {
         soft: "0 2px 15px -3px rgba(0, 0, 0, 0.07), 0 10px 20px -2px rgba(0, 0, 0, 0.04)",
+        card: "0 1px 2px rgba(20, 45, 45, 0.06), 0 8px 24px -12px rgba(20, 45, 45, 0.18)",
+        lift: "0 2px 4px rgba(20, 45, 45, 0.06), 0 20px 40px -16px rgba(20, 45, 45, 0.28)",
       },
     },
   },

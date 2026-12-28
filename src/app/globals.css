@@ -1,65 +1,39 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap");
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: "Inter", system-ui, sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
+/* Fonts come from next/font in layout.tsx (self-hosted, so the CSP's
+   font-src 'self' holds). The site uses one warm light theme on purpose:
+   the old dark-mode variables turned the page body dark while every card
+   stayed white. */
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: "Inter", system-ui, sans-serif;
+  @apply bg-sand-100 text-gray-900 antialiased;
 }
 
 /* Custom scrollbar */
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #faf6f0;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 3px;
+  background: #d8cbb8;
+  border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
-}
-
-/* Form focus states */
-input:focus,
-textarea:focus,
-select:focus {
-  outline: none;
-  ring: 2px;
-  ring-color: theme("colors.primary.500");
-  ring-offset: 2px;
+  background: #b9a990;
 }
 
 /* Ensure text is visible in inputs */
 input,
 textarea,
 select {
-  color: #000000 !important;
+  color: #111827 !important;
 }
 
 input::placeholder,
@@ -67,39 +41,28 @@ textarea::placeholder {
   color: #6b7280 !important;
 }
 
-/* Button hover effects */
-.btn-primary {
-  @apply bg-primary-600 text-white px-4 py-2 rounded-lg font-medium transition-all duration-200 hover:bg-primary-700 hover:shadow-lg transform hover:-translate-y-0.5;
-}
-
-.btn-secondary {
-  @apply bg-secondary-600 text-white px-4 py-2 rounded-lg font-medium transition-all duration-200 hover:bg-secondary-700 hover:shadow-lg transform hover:-translate-y-0.5;
-}
-
-.btn-outline {
-  @apply border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium transition-all duration-200 hover:bg-gray-50 hover:border-gray-400;
-}
-
-/* Card styles */
-.card {
-  @apply bg-white rounded-lg shadow-soft border border-gray-100 overflow-hidden;
-}
-
-.card-hover {
-  @apply card transition-all duration-200 hover:shadow-lg hover:-translate-y-1;
-}
-
-/* Loading animation */
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 1;
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-primary-600 px-5 py-2.5 font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-700 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2;
   }
-  50% {
-    opacity: 0.5;
-  }
-}
 
-.animate-pulse {
-  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-ink-800 px-5 py-2.5 font-semibold text-white shadow-sm transition-all duration-200 hover:bg-ink-900 hover:shadow-md;
+  }
+
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-ink-200 bg-white px-5 py-2.5 font-semibold text-ink-800 transition-all duration-200 hover:border-ink-300 hover:bg-ink-50;
+  }
+
+  .card {
+    @apply overflow-hidden rounded-2xl border border-sand-200 bg-white shadow-card;
+  }
+
+  .card-hover {
+    @apply card transition-all duration-300 hover:-translate-y-1 hover:shadow-lift;
+  }
+
+  .eyebrow {
+    @apply text-xs font-semibold uppercase tracking-[0.18em] text-primary-600;
+  }
 }

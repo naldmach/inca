@@ -1,31 +1,37 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Search, MapPin, Users, Calendar, Filter } from "lucide-react";
-import Image from "next/image";
-import Link from "next/link";
+import { MapPin, Users, SlidersHorizontal, X } from "lucide-react";
+import PropertyCard, { type ListingSummary } from "@/components/PropertyCard";
 
-interface Property {
-  id: number;
-  title: string;
-  location: string;
-  price: number;
-  guests: number;
-  bedrooms: number;
-  bathrooms: number;
-  images: Array<{ url: string; is_primary?: boolean; alt_text?: string }>;
-}
+type Filters = {
+  city: string;
+  minPrice: string;
+  maxPrice: string;
+  guests: string;
+};
+
+const emptyFilters: Filters = { city: "", minPrice: "", maxPrice: "", guests: "" };
 
 export default function PropertiesPage() {
-  const [properties, setProperties] = useState<Property[]>([]);
+  const [properties, setProperties] = useState<ListingSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [filters, setFilters] = useState({
-    city: "",
-    minPrice: "",
-    maxPrice: "",
-    guests: "",
-  });
+  const [filters, setFilters] = useState<Filters>(emptyFilters);
+  // Wait until the URL has been read, so a search from the home page
+  // doesn't first load every listing and then flash to the filtered set.
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setFilters({
+      city: params.get("city") || "",
+      minPrice: params.get("minPrice") || "",
+      maxPrice: params.get("maxPrice") || "",
+      guests: params.get("guests") || "",
+    });
+    setReady(true);
+  }, []);
 
   const fetchProperties = useCallback(async () => {
     setLoading(true);
@@ -42,8 +48,9 @@ export default function PropertiesPage() {
         const data = await response.json();
         setProperties(data.properties || []);
       } else {
-        const errorData = await response.json();
-        setError(errorData.error || "Failed to load properties");
+        const errorData = await response.json().catch(() => ({}));
+        console.error("Error loading properties:", errorData.error);
+        setError("We couldn't load the stays just now.");
       }
     } catch (err) {
       console.error("Error fetching properties:", err);
@@ -54,167 +61,149 @@ export default function PropertiesPage() {
   }, [filters]);
 
   useEffect(() => {
-    fetchProperties();
-  }, [fetchProperties]);
+    if (ready) fetchProperties();
+  }, [ready, fetchProperties]);
 
-  const handleFilterChange = (key: string, value: string) => {
+  const handleFilterChange = (key: keyof Filters, value: string) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
   };
 
+  const hasFilters = Object.values(filters).some(Boolean);
+
+  const fieldClass =
+    "w-full rounded-xl border border-sand-300 bg-white py-3 text-sm focus:border-primary-400 focus:ring-2 focus:ring-primary-200";
+
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen">
       {/* Header */}
-      <div className="bg-white shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">
-            Find Your Perfect Stay
+      <div className="border-b border-sand-200 bg-gradient-to-b from-white to-sand-100">
+        <div className="mx-auto max-w-7xl px-4 pb-8 pt-12 sm:px-6 lg:px-8">
+          <p className="eyebrow">All stays</p>
+          <h1 className="mt-2 font-display text-4xl font-semibold text-ink-900 md:text-5xl">
+            Find your perfect stay
           </h1>
-          <p className="text-gray-600">
-            Discover amazing properties for your next vacation
+          <p className="mt-3 max-w-2xl text-lg text-gray-600">
+            Every unit is booked straight with the host. Filter by city, group
+            size or budget.
           </p>
-        </div>
-      </div>
 
-      {/* Filters */}
-      <div className="bg-white border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="relative">
-              <MapPin className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
-              <input
-                type="text"
-                placeholder="Where are you going?"
-                value={filters.city}
-                onChange={(e) => handleFilterChange("city", e.target.value)}
-                className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-black"
-              />
-            </div>
+          {/* Filters */}
+          <div className="mt-8 rounded-3xl border border-sand-200 bg-white p-3 shadow-card">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-[1.4fr_1fr_0.8fr_0.8fr_auto]">
+              <div className="relative">
+                <MapPin className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-primary-600" />
+                <input
+                  type="text"
+                  placeholder="Where are you going?"
+                  value={filters.city}
+                  onChange={(e) => handleFilterChange("city", e.target.value)}
+                  className={`${fieldClass} pl-10 pr-4`}
+                />
+              </div>
 
-            <div className="relative">
-              <Users className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
-              <select
-                value={filters.guests}
-                onChange={(e) => handleFilterChange("guests", e.target.value)}
-                className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-black"
-              >
-                <option value="">Any number of guests</option>
-                <option value="1">1 Guest</option>
-                <option value="2">2 Guests</option>
-                <option value="3">3 Guests</option>
-                <option value="4">4 Guests</option>
-                <option value="5">5+ Guests</option>
-              </select>
-            </div>
+              <div className="relative">
+                <Users className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-primary-600" />
+                <select
+                  value={filters.guests}
+                  onChange={(e) => handleFilterChange("guests", e.target.value)}
+                  className={`${fieldClass} pl-10 pr-8`}
+                >
+                  <option value="">Any number of guests</option>
+                  <option value="1">1 guest</option>
+                  <option value="2">2 guests</option>
+                  <option value="3">3 guests</option>
+                  <option value="4">4 guests</option>
+                  <option value="5">5+ guests</option>
+                </select>
+              </div>
 
-            <div className="relative">
               <input
                 type="number"
-                placeholder="Min price (₱)"
+                inputMode="numeric"
+                placeholder="Min ₱ / night"
                 value={filters.minPrice}
                 onChange={(e) => handleFilterChange("minPrice", e.target.value)}
-                className="w-full px-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-black"
+                className={`${fieldClass} px-4`}
               />
-            </div>
 
-            <div className="relative">
               <input
                 type="number"
-                placeholder="Max price (₱)"
+                inputMode="numeric"
+                placeholder="Max ₱ / night"
                 value={filters.maxPrice}
                 onChange={(e) => handleFilterChange("maxPrice", e.target.value)}
-                className="w-full px-4 py-3 border border-gray-200 rounded-lg focus:ring-2 focus:ring-primary-500 focus:border-transparent text-black"
+                className={`${fieldClass} px-4`}
               />
+
+              <button
+                type="button"
+                onClick={() => setFilters(emptyFilters)}
+                disabled={!hasFilters}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-3 text-sm font-semibold text-ink-700 transition-colors hover:bg-sand-100 disabled:cursor-default disabled:text-gray-400 disabled:hover:bg-transparent"
+              >
+                <X className="h-4 w-4" />
+                Clear
+              </button>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Properties Grid */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      {/* Results */}
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        {!loading && !error && properties.length > 0 && (
+          <p className="mb-6 flex items-center gap-2 text-sm text-gray-600">
+            <SlidersHorizontal className="h-4 w-4 text-ink-400" />
+            {properties.length} {properties.length === 1 ? "stay" : "stays"}
+            {hasFilters ? " match your search" : " available"}
+          </p>
+        )}
+
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {[...Array(6)].map((_, i) => (
-              <div
-                key={i}
-                className="bg-white rounded-lg shadow-soft overflow-hidden animate-pulse"
-              >
-                <div className="h-48 bg-gray-200"></div>
-                <div className="p-4">
-                  <div className="h-4 bg-gray-200 rounded mb-2"></div>
-                  <div className="h-3 bg-gray-200 rounded mb-2"></div>
-                  <div className="h-3 bg-gray-200 rounded w-2/3"></div>
+              <div key={i} className="card animate-pulse">
+                <div className="aspect-[4/3] bg-sand-200"></div>
+                <div className="space-y-3 p-5">
+                  <div className="h-5 rounded bg-sand-200"></div>
+                  <div className="h-4 w-2/3 rounded bg-sand-200"></div>
+                  <div className="h-6 w-1/3 rounded bg-sand-200"></div>
                 </div>
               </div>
             ))}
           </div>
         ) : error ? (
-          <div className="text-center py-12">
-            <div className="text-red-600 text-lg mb-4">{error}</div>
-            <div className="space-y-4">
-              <button onClick={fetchProperties} className="btn-primary">
-                Try Again
-              </button>
-              <div className="text-sm text-gray-500">
-                <p>If the problem persists, check:</p>
-                <ul className="list-disc list-inside mt-2 space-y-1">
-                  <li>Database connection</li>
-                  <li>Environment variables</li>
-                  <li>Supabase configuration</li>
-                </ul>
-              </div>
-            </div>
+          <div className="card mx-auto max-w-md p-10 text-center">
+            <p className="font-display text-2xl font-semibold text-ink-900">
+              Something went wrong
+            </p>
+            <p className="mt-2 text-gray-600">{error}</p>
+            <button onClick={fetchProperties} className="btn-primary mt-6">
+              Try again
+            </button>
           </div>
         ) : properties.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="text-gray-600 text-lg mb-4">
-              No properties found
-            </div>
-            <p className="text-gray-500">Try adjusting your search filters</p>
+          <div className="card mx-auto max-w-md p-10 text-center">
+            <p className="font-display text-2xl font-semibold text-ink-900">
+              No stays match that search
+            </p>
+            <p className="mt-2 text-gray-600">
+              Try another city or a wider price range.
+            </p>
+            {hasFilters && (
+              <button
+                onClick={() => setFilters(emptyFilters)}
+                className="btn-outline mt-6"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {properties.map((property) => {
-              const primaryImage =
-                property.images?.find((img) => img.is_primary) ||
-                property.images?.[0];
-
-              return (
-                <Link key={property.id} href={`/properties/${property.id}`}>
-                  <div className="card-hover">
-                    <div className="relative h-48">
-                      {primaryImage ? (
-                        <Image
-                          src={primaryImage.url}
-                          alt={property.title}
-                          fill
-                          className="object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full bg-gray-200 flex items-center justify-center">
-                          <span className="text-gray-500">No image</span>
-                        </div>
-                      )}
-                      <div className="absolute top-2 right-2 bg-white px-3 py-2 rounded-lg text-sm font-semibold text-gray-900 shadow-sm border">
-                        ₱{property.price}/night
-                      </div>
-                    </div>
-
-                    <div className="p-4">
-                      <h3 className="font-semibold text-lg text-gray-900 mb-2 line-clamp-2">
-                        {property.title}
-                      </h3>
-                      <p className="text-gray-600 mb-2">{property.location}</p>
-
-                      <div className="flex items-center justify-between text-sm text-gray-600">
-                        <span>{property.bedrooms} bed</span>
-                        <span>{property.bathrooms} bath</span>
-                        <span>{property.guests} guests</span>
-                      </div>
-                    </div>
-                  </div>
-                </Link>
-              );
-            })}
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {properties.map((property, i) => (
+              <PropertyCard key={property.id} property={property} priority={i < 3} />
+            ))}
           </div>
         )}
       </div>

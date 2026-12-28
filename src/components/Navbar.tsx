@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Building2, Home, Mail, Menu, User } from "lucide-react";
+import Logo from "@/components/Logo";
 
 interface SessionUser {
   id: number;
@@ -124,17 +125,14 @@ export default function Navbar() {
   }
 
   return (
-    <nav className="bg-white shadow-sm sticky top-0 z-50">
+    <nav className="sticky top-0 z-50 border-b border-sand-200/80 bg-white/85 backdrop-blur-md">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-20">
           {/* Logo */}
-          <Link href="/" className="flex items-center space-x-2">
-            <div className="text-2xl font-bold text-primary-600">InCA</div>
-            <div className="text-lg font-medium text-gray-700">Homes</div>
-          </Link>
+          <Logo />
 
           {/* Center tabs */}
-          <div className="hidden md:flex items-center space-x-8 h-full">
+          <div className="hidden md:flex items-center gap-1 rounded-full border border-sand-200 bg-sand-50 p-1">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               const active = isActive(tab.href);
@@ -144,14 +142,17 @@ export default function Navbar() {
                   key={tab.href}
                   href={tab.href}
                   aria-current={active ? "page" : undefined}
-                  className={`flex flex-col items-center justify-center gap-1 h-full pt-1 border-b-2 transition-colors duration-200 ${
+                  className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-all duration-200 ${
                     active
-                      ? "border-gray-900 text-gray-900"
-                      : "border-transparent text-gray-500 hover:text-gray-900"
+                      ? "bg-white text-ink-900 shadow-sm ring-1 ring-sand-200"
+                      : "text-gray-600 hover:text-ink-900"
                   }`}
                 >
-                  <Icon className="h-6 w-6" strokeWidth={1.5} />
-                  <span className="text-xs font-medium">{tab.label}</span>
+                  <Icon
+                    className={`h-4 w-4 ${active ? "text-primary-600" : ""}`}
+                    strokeWidth={1.75}
+                  />
+                  <span>{tab.label}</span>
                 </Link>
               );
             })}
@@ -162,7 +163,7 @@ export default function Navbar() {
             {user?.role !== "admin" && (
               <Link
                 href="/become-a-host"
-                className="hidden md:block rounded-full px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 transition-colors duration-200"
+                className="hidden md:block rounded-full px-4 py-2 text-sm font-semibold text-ink-800 hover:bg-ink-50 transition-colors duration-200"
               >
                 Become a host
               </Link>
@@ -175,10 +176,10 @@ export default function Navbar() {
                 aria-expanded={isOpen}
                 aria-haspopup="menu"
                 aria-label="Main menu"
-                className="flex items-center gap-2 rounded-full border border-gray-300 py-1 pl-3 pr-1 hover:shadow-md transition-shadow duration-200"
+                className="flex items-center gap-2 rounded-full border border-sand-300 bg-white py-1 pl-3 pr-1 hover:shadow-md transition-shadow duration-200"
               >
                 <Menu className="h-4 w-4 text-gray-700" />
-                <span className="flex items-center justify-center h-8 w-8 rounded-full bg-gray-500 text-white">
+                <span className="flex items-center justify-center h-8 w-8 rounded-full bg-ink-800 text-white">
                   <User className="h-5 w-5" />
                 </span>
               </button>
@@ -186,7 +187,7 @@ export default function Navbar() {
               {isOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-2 w-60 rounded-xl border border-gray-200 bg-white py-2 shadow-lg"
+                  className="absolute right-0 mt-2 w-60 rounded-2xl border border-sand-200 bg-white py-2 shadow-lift"
                 >
                   {/* Below md the tabs are hidden, so surface them here */}
                   <div className="md:hidden">

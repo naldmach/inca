@@ -2,6 +2,22 @@ import { notFound } from "next/navigation";
 import { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import {
+  ArrowLeft,
+  Bath,
+  BedDouble,
+  Car,
+  Check,
+  Dumbbell,
+  MapPin,
+  ShieldCheck,
+  Snowflake,
+  Tv,
+  Users,
+  Utensils,
+  Waves,
+  Wifi,
+} from "lucide-react";
 import { formatPrice } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/server";
 
@@ -78,6 +94,19 @@ export async function generateMetadata({
   };
 }
 
+// Picks an icon by keyword so free-text amenities still get one
+function amenityIcon(name: string) {
+  const n = name.toLowerCase();
+  if (n.includes("wifi") || n.includes("internet")) return Wifi;
+  if (n.includes("pool") || n.includes("beach")) return Waves;
+  if (n.includes("gym") || n.includes("fitness")) return Dumbbell;
+  if (n.includes("kitchen") || n.includes("cook")) return Utensils;
+  if (n.includes("air") || n.includes("aircon")) return Snowflake;
+  if (n.includes("parking") || n.includes("car")) return Car;
+  if (n.includes("netflix") || n.includes("tv")) return Tv;
+  return Check;
+}
+
 export default async function PropertyDetailPage({
   params,
 }: {
@@ -88,127 +117,197 @@ export default async function PropertyDetailPage({
 
   if (!property) return notFound();
 
-  const primaryImage =
-    property.images?.find((img) => img.is_primary) || property.images?.[0];
+  const images = property.images ?? [];
+  const primaryImage = images.find((img) => img.is_primary) || images[0];
+  const otherImages = images.filter((img) => img !== primaryImage).slice(0, 4);
+
+  const facts = [
+    { icon: Users, label: `${property.guests} guests` },
+    {
+      icon: BedDouble,
+      label: `${property.bedrooms} ${property.bedrooms === 1 ? "bedroom" : "bedrooms"}`,
+    },
+    {
+      icon: Bath,
+      label: `${property.bathrooms} ${property.bathrooms === 1 ? "bathroom" : "bathrooms"}`,
+    },
+  ];
 
   return (
-    <div className="min-h-screen bg-white">
-      <div className="max-w-4xl mx-auto py-12 px-4">
-        <h1 className="text-3xl font-bold mb-4 text-gray-900">{property.title}</h1>
+    <div className="min-h-screen">
+      <div className="mx-auto max-w-6xl px-4 pb-20 pt-8 sm:px-6 lg:px-8">
+        <Link
+          href="/properties"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-700 hover:text-primary-600"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          All stays
+        </Link>
 
-      {/* Image Gallery */}
-      <div className="mb-6">
-        {primaryImage ? (
-          <div className="relative w-full h-96 rounded-lg overflow-hidden mb-4">
-            <Image
-              src={primaryImage.url}
-              alt={primaryImage.alt_text || property.title}
-              fill
-              className="object-cover"
-              priority
-            />
-          </div>
-        ) : (
-          <div className="w-full h-96 bg-gray-200 flex items-center justify-center rounded-lg mb-4">
-            <span className="text-gray-500 text-lg">No images available</span>
-          </div>
-        )}
+        <h1 className="mt-4 font-display text-3xl font-semibold leading-tight text-ink-900 md:text-5xl">
+          {property.title}
+        </h1>
+        <p className="mt-3 inline-flex items-center gap-1.5 text-gray-600">
+          <MapPin className="h-4 w-4 text-primary-600" />
+          {property.location || `${property.city}, ${property.state}`}
+        </p>
 
-        {/* Additional Images */}
-        {property.images && property.images.length > 1 && (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-            {property.images.slice(1, 5).map((img, index) => (
-              <div
-                key={index}
-                className="relative w-full h-24 rounded overflow-hidden"
-              >
-                <Image
-                  src={img.url}
-                  alt={img.alt_text || property.title}
-                  fill
-                  className="object-cover"
-                />
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Property Details */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-2">
-          <div className="mb-6">
-            <h2 className="text-xl font-semibold mb-3 text-gray-900">Description</h2>
-            <p className="text-gray-800 leading-relaxed">
-              {property.description}
-            </p>
-          </div>
-
-          {property.amenities && property.amenities.length > 0 && (
-            <div className="mb-6">
-              <h2 className="text-xl font-semibold mb-3 text-gray-900">Amenities</h2>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                {property.amenities.map((amenity, index) => (
-                  <div key={index} className="flex items-center text-gray-800">
-                    <span className="w-2 h-2 bg-blue-500 rounded-full mr-2"></span>
-                    {amenity}
-                  </div>
-                ))}
-              </div>
+        {/* Gallery */}
+        <div
+          className={`mt-8 grid gap-3 ${
+            otherImages.length > 0 ? "md:grid-cols-4 md:grid-rows-2" : ""
+          }`}
+        >
+          {primaryImage ? (
+            <div
+              className={`relative overflow-hidden rounded-3xl bg-sand-200 ${
+                otherImages.length > 0
+                  ? "aspect-[4/3] md:col-span-2 md:row-span-2 md:aspect-auto md:min-h-[26rem]"
+                  : "aspect-[16/9]"
+              }`}
+            >
+              <Image
+                src={primaryImage.url}
+                alt={primaryImage.alt_text || property.title}
+                fill
+                className="object-cover"
+                sizes="(max-width: 768px) 100vw, 60vw"
+                priority
+              />
+            </div>
+          ) : (
+            <div className="flex aspect-[16/9] items-center justify-center rounded-3xl bg-sand-200 text-ink-400">
+              Photos coming soon
             </div>
           )}
+
+          {otherImages.map((img, index) => (
+            <div
+              key={index}
+              className="relative hidden aspect-[4/3] overflow-hidden rounded-2xl bg-sand-200 md:block"
+            >
+              <Image
+                src={img.url}
+                alt={img.alt_text || property.title}
+                fill
+                className="object-cover"
+                sizes="25vw"
+              />
+            </div>
+          ))}
         </div>
 
-        <div className="lg:col-span-1">
-          <div className="bg-white border border-gray-200 rounded-lg p-6 sticky top-4 shadow-sm">
-            <div className="text-3xl font-bold text-blue-600 mb-4">
-              {formatPrice(property.price)}/night
-            </div>
-
-            <div className="space-y-3 mb-6">
-              <div className="flex justify-between">
-                <span className="text-gray-900 font-medium">Guests:</span>
-                <span className="font-semibold text-gray-900">{property.guests}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-900 font-medium">Bedrooms:</span>
-                <span className="font-semibold text-gray-900">{property.bedrooms}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-gray-900 font-medium">Bathrooms:</span>
-                <span className="font-semibold text-gray-900">{property.bathrooms}</span>
-              </div>
-              {property.available_from && (
-                <div className="flex justify-between">
-                  <span className="text-gray-900 font-medium">Available From:</span>
-                  <span className="font-semibold text-gray-900">
-                    {new Date(property.available_from).toLocaleDateString()}
+        {/* Details */}
+        <div className="mt-10 grid grid-cols-1 gap-10 lg:grid-cols-3">
+          <div className="lg:col-span-2">
+            <div className="flex flex-wrap gap-3">
+              {facts.map((fact) => {
+                const Icon = fact.icon;
+                return (
+                  <span
+                    key={fact.label}
+                    className="inline-flex items-center gap-2 rounded-full border border-sand-300 bg-white px-4 py-2 text-sm font-medium text-ink-800"
+                  >
+                    <Icon className="h-4 w-4 text-primary-600" />
+                    {fact.label}
                   </span>
-                </div>
-              )}
+                );
+              })}
             </div>
 
-            <div className="mb-6">
-              <h3 className="font-semibold mb-2 text-gray-900">Location</h3>
-              <p className="text-gray-800">
+            <section className="mt-10">
+              <h2 className="font-display text-2xl font-semibold text-ink-900">
+                About this place
+              </h2>
+              <p className="mt-4 whitespace-pre-line text-lg leading-relaxed text-gray-700">
+                {property.description}
+              </p>
+            </section>
+
+            {property.amenities && property.amenities.length > 0 && (
+              <section className="mt-10 border-t border-sand-200 pt-10">
+                <h2 className="font-display text-2xl font-semibold text-ink-900">
+                  What this place offers
+                </h2>
+                <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {property.amenities.map((amenity, index) => {
+                    const Icon = amenityIcon(amenity);
+                    return (
+                      <div
+                        key={index}
+                        className="flex items-center gap-3 rounded-2xl bg-white px-4 py-3 text-gray-800 ring-1 ring-sand-200"
+                      >
+                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-ink-50 text-ink-700">
+                          <Icon className="h-5 w-5" />
+                        </span>
+                        {amenity}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section className="mt-10 border-t border-sand-200 pt-10">
+              <h2 className="font-display text-2xl font-semibold text-ink-900">
+                Where you&apos;ll be
+              </h2>
+              <p className="mt-4 text-gray-700">
                 {property.address}
                 <br />
                 {property.city}, {property.state} {property.zip_code}
               </p>
-            </div>
-
-            <Link
-              href={`/properties/${property.id}/book`}
-              className="w-full bg-orange-500 text-white py-3 rounded-lg font-semibold hover:bg-orange-600 transition flex items-center justify-center"
-            >
-              Book now
-            </Link>
+            </section>
           </div>
+
+          <aside className="lg:col-span-1">
+            <div className="sticky top-28 rounded-3xl border border-sand-200 bg-white p-6 shadow-lift">
+              <p className="text-gray-600">
+                <span className="font-display text-3xl font-semibold text-ink-900">
+                  {formatPrice(property.price)}
+                </span>{" "}
+                / night
+              </p>
+
+              <dl className="mt-6 divide-y divide-sand-200 rounded-2xl border border-sand-200 text-sm">
+                <div className="flex justify-between px-4 py-3">
+                  <dt className="text-gray-600">Guests</dt>
+                  <dd className="font-semibold text-ink-900">Up to {property.guests}</dd>
+                </div>
+                <div className="flex justify-between px-4 py-3">
+                  <dt className="text-gray-600">Bedrooms</dt>
+                  <dd className="font-semibold text-ink-900">{property.bedrooms}</dd>
+                </div>
+                <div className="flex justify-between px-4 py-3">
+                  <dt className="text-gray-600">Bathrooms</dt>
+                  <dd className="font-semibold text-ink-900">{property.bathrooms}</dd>
+                </div>
+                {property.available_from && (
+                  <div className="flex justify-between px-4 py-3">
+                    <dt className="text-gray-600">Available from</dt>
+                    <dd className="font-semibold text-ink-900">
+                      {new Date(property.available_from).toLocaleDateString()}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+
+              <Link
+                href={`/properties/${property.id}/book`}
+                className="btn-primary mt-6 w-full py-3.5 text-base"
+              >
+                Request to book
+              </Link>
+
+              <p className="mt-4 flex items-start gap-2 text-sm text-gray-600">
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-ink-500" />
+                No card needed. You pay the host by bank transfer or e-wallet,
+                and they confirm your stay.
+              </p>
+            </div>
+          </aside>
         </div>
-      </div>
       </div>
     </div>
   );
 }
-
-
