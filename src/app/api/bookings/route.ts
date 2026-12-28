@@ -3,25 +3,25 @@ import { enforceRateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyToken } from "@/lib/auth";
 import { countNights } from "@/lib/payments";
+import {
+  cleanPhone,
+  EMAIL_PATTERN,
+  newAccessKey,
+  setAccessCookie,
+} from "@/lib/booking-access";
 
 // Force dynamic rendering for this route
 export const dynamic = "force-dynamic";
 
-// Any signed-in user may book. This is deliberately not admin-gated, but it
-// only ever writes a booking owned by the token's user.
+// Anyone may book, with or without an account. A signed-in guest's booking is
+// tied to their account; everyone gets a private link (an access key) to come
+// back to the booking and pay.
 export async function POST(request: NextRequest) {
-  const limited = await enforceRateLimit(request, "booking", 20, 3600);
+  const limited = await enforceRateLimit(request, "booking", 10, 3600);
   if (limited) return limited;
 
   const token = request.cookies.get("auth-token")?.value;
-  if (!token) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const decoded = verifyToken(token);
-  if (!decoded) {
-    return NextResponse.json({ error: "Invalid token" }, { status: 401 });
-  }
+  const decoded = token ? verifyToken(token) : null;
 
   try {
     const body = await request.json();
@@ -29,6 +29,32 @@ export async function POST(request: NextRequest) {
     const checkIn = String(body.checkIn || "");
     const checkOut = String(body.checkOut || "");
     const guests = Number(body.guests);
+    const guestName = String(body.guestName ?? decoded?.name ?? "").trim();
+    const guestEmail = String(body.guestEmail ?? decoded?.email ?? "")
+      .trim()
+      .toLowerCase();
+    const guestPhone = cleanPhone(body.guestPhone);
+
+    if (guestName.length < 2 || guestName.length > 100) {
+      return NextResponse.json(
+        { error: "Please enter your full name" },
+        { status: 400 }
+      );
+    }
+
+    if (!EMAIL_PATTERN.test(guestEmail) || guestEmail.length > 200) {
+      return NextResponse.json(
+        { error: "Please enter a valid email address" },
+        { status: 400 }
+      );
+    }
+
+    if (!guestPhone) {
+      return NextResponse.json(
+        { error: "Please enter a valid mobile number" },
+        { status: 400 }
+      );
+    }
 
     if (!propertyId || !checkIn || !checkOut || !guests) {
       return NextResponse.json(
@@ -133,13 +159,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const access = newAccessKey();
+
     const { data: booking, error } = await supabase
       .from("bookings")
       .insert({
         property_id: property.id,
-        user_id: decoded.id,
-        guest_name: decoded.name,
-        guest_email: decoded.email,
+        user_id: decoded?.id ?? null,
+        guest_name: guestName,
+        guest_email: guestEmail,
+        guest_phone: guestPhone,
+        access_token_hash: access.hash,
         check_in: checkIn,
         check_out: checkOut,
         guests,
@@ -159,6 +189,15 @@ export async function POST(request: NextRequest) {
           { status: 409 }
         );
       }
+      if (/guest_phone|access_token_hash/.test(error.message)) {
+        return NextResponse.json(
+          {
+            error:
+              "The bookings table is missing the guest columns. Run database/add-payment-methods.sql in the Supabase SQL Editor.",
+          },
+          { status: 500 }
+        );
+      }
       if (/user_id|payment_status|nights/.test(error.message)) {
         return NextResponse.json(
           {
@@ -171,7 +210,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ booking }, { status: 201 });
+    const response = NextResponse.json(
+      { booking, accessKey: access.key },
+      { status: 201 }
+    );
+    setAccessCookie(response, booking.id, access.key);
+    return response;
   } catch (error) {
     console.error("Booking error:", error);
     return NextResponse.json(

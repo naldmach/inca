@@ -7,20 +7,30 @@ import {
   PROOF_BUCKET,
   PUBLIC_METHOD_COLUMNS,
 } from "@/lib/payments";
+import { keyMatches, readAccessKey } from "@/lib/booking-access";
 
 // Force dynamic rendering for this route
 export const dynamic = "force-dynamic";
 
-// Resolves the booking only when the caller owns it (or is an admin). The
-// host's payout details ride on this response, so this check is what keeps
-// them from being readable by anyone with a booking id.
-// (The account name, number and QR code of each payment method.)
+// Resolves the booking only when the caller may see it: the guest holding the
+// booking's private link (access key), the account that made it, or an
+// admin. The account name, number and QR code of each payment method ride on
+// this response, so this check keeps them from anyone with just a booking id.
 async function loadOwnBooking(request: NextRequest, id: string) {
-  const token = request.cookies.get("auth-token")?.value;
-  if (!token) return { error: "Unauthorized", status: 401 } as const;
+  if (!/^\d+$/.test(id)) {
+    return { error: "Booking not found", status: 404 } as const;
+  }
 
-  const decoded = verifyToken(token);
-  if (!decoded) return { error: "Invalid token", status: 401 } as const;
+  const token = request.cookies.get("auth-token")?.value;
+  const decoded = token ? verifyToken(token) : null;
+  const key = readAccessKey(request, id);
+
+  if (!decoded && !key) {
+    return {
+      error: "Open this booking from the private link you got when you booked.",
+      status: 401,
+    } as const;
+  }
 
   const supabase = createAdminClient();
   const { data: booking, error } = await supabase
@@ -33,8 +43,14 @@ async function loadOwnBooking(request: NextRequest, id: string) {
     return { error: "Booking not found", status: 404 } as const;
   }
 
-  if (booking.user_id !== decoded.id && decoded.role !== "admin") {
-    return { error: "Forbidden", status: 403 } as const;
+  const allowed =
+    keyMatches(key, booking.access_token_hash) ||
+    (decoded &&
+      (decoded.role === "admin" ||
+        (booking.user_id != null && booking.user_id === decoded.id)));
+
+  if (!allowed) {
+    return { error: "Booking not found", status: 404 } as const;
   }
 
   return { booking, decoded, supabase } as const;
@@ -70,6 +86,7 @@ export async function GET(
   // The screenshot path is internal; the guest only needs to know one was sent.
   const visible: Record<string, unknown> = { ...booking };
   delete visible.payment_proof_path;
+  delete visible.access_token_hash;
 
   return NextResponse.json({
     booking: { ...visible, has_proof: Boolean(booking.payment_proof_path) },

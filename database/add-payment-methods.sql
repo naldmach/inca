@@ -32,6 +32,15 @@ ALTER TABLE bookings
   ADD COLUMN IF NOT EXISTS payment_proof_path TEXT,
   ADD COLUMN IF NOT EXISTS payment_submitted_at TIMESTAMPTZ;
 
+-- 2b. Booking without an account: the guest's mobile number, and the sha256
+--     of the key in the guest's private booking link (the key itself is
+--     never stored).
+ALTER TABLE bookings
+  ADD COLUMN IF NOT EXISTS guest_phone TEXT
+    CHECK (guest_phone IS NULL OR char_length(guest_phone) <= 20),
+  ADD COLUMN IF NOT EXISTS access_token_hash TEXT
+    CHECK (access_token_hash IS NULL OR char_length(access_token_hash) = 64);
+
 -- 3. Private storage for payment screenshots. Not public: the admin page
 --    shows them through short-lived signed links made by the server.
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

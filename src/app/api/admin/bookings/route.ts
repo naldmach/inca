@@ -81,6 +81,7 @@ export async function GET(request: NextRequest) {
     bookings: (bookings || []).map((b) => ({
       ...b,
       payment_proof_path: undefined,
+      access_token_hash: undefined,
       property: byId.get(b.property_id) ?? null,
       payment_method_info: b.payment_method_id
         ? methodById.get(b.payment_method_id) ?? null

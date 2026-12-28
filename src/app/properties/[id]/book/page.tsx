@@ -24,7 +24,6 @@ export default function BookPropertyPage({
   const router = useRouter();
 
   const [property, setProperty] = useState<Property | null>(null);
-  const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -32,6 +31,9 @@ export default function BookPropertyPage({
   const [checkIn, setCheckIn] = useState("");
   const [checkOut, setCheckOut] = useState("");
   const [guests, setGuests] = useState(1);
+  const [guestName, setGuestName] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -45,7 +47,13 @@ export default function BookPropertyPage({
         setProperty(data.property ?? data);
       }
 
-      setSignedIn(meRes.ok);
+      // Signed-in guests start with their own details filled in
+      if (meRes.ok) {
+        const me = await meRes.json().catch(() => null);
+        const user = me?.user ?? me;
+        if (user?.name) setGuestName((v) => v || String(user.name));
+        if (user?.email) setGuestEmail((v) => v || String(user.email));
+      }
     } catch {
       setError("Could not load this property.");
     } finally {
@@ -88,22 +96,23 @@ export default function BookPropertyPage({
           checkIn,
           checkOut,
           guests,
+          guestName,
+          guestEmail,
+          guestPhone,
         }),
       });
 
       const data = await response.json();
-
-      if (response.status === 401) {
-        router.push("/login");
-        return;
-      }
 
       if (!response.ok) {
         setError(data.error || "Could not create your booking");
         return;
       }
 
-      router.push(`/bookings/${data.booking.id}/pay`);
+      const key = data.accessKey
+        ? `?t=${encodeURIComponent(data.accessKey)}`
+        : "";
+      router.push(`/bookings/${data.booking.id}/pay${key}`);
     } catch {
       setError("Network error. Please try again.");
     } finally {
@@ -146,20 +155,6 @@ export default function BookPropertyPage({
         <p className="mt-2 text-gray-600">
           {property.title} · {property.city}
         </p>
-
-        {signedIn === false && (
-          <div className="mt-6 rounded-lg bg-primary-50 px-4 py-3 text-sm text-gray-800">
-            You&apos;ll need an account to book.{" "}
-            <Link href="/login" className="font-medium text-primary-600">
-              Log in
-            </Link>{" "}
-            or{" "}
-            <Link href="/signup" className="font-medium text-primary-600">
-              sign up
-            </Link>
-            .
-          </div>
-        )}
 
         <form onSubmit={handleSubmit} className="mt-8 space-y-6">
           <div className="grid gap-4 sm:grid-cols-2">
@@ -221,6 +216,73 @@ export default function BookPropertyPage({
               This place sleeps up to {property.guests}.
             </p>
           </div>
+
+          <fieldset className="space-y-4">
+            <legend className="text-sm font-semibold text-gray-900">
+              Your details
+            </legend>
+            <p className="-mt-2 text-sm text-gray-600">
+              No account needed. We&apos;ll use these to reach you about your
+              stay.
+            </p>
+            <div>
+              <label
+                htmlFor="guestName"
+                className="block text-sm font-medium text-gray-700"
+              >
+                Full name
+              </label>
+              <input
+                id="guestName"
+                type="text"
+                required
+                autoComplete="name"
+                maxLength={100}
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="guestEmail"
+                  className="block text-sm font-medium text-gray-700"
+                >
+                  Email
+                </label>
+                <input
+                  id="guestEmail"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  maxLength={200}
+                  value={guestEmail}
+                  onChange={(e) => setGuestEmail(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="guestPhone"
+                  className="block text-sm font-medium text-gray-700"
+                >
+                  Mobile number
+                </label>
+                <input
+                  id="guestPhone"
+                  type="tel"
+                  required
+                  autoComplete="tel"
+                  placeholder="0917 123 4567"
+                  maxLength={20}
+                  value={guestPhone}
+                  onChange={(e) => setGuestPhone(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
+                />
+              </div>
+            </div>
+          </fieldset>
 
           <div className="rounded-xl border border-gray-200 p-5">
             <div className="flex justify-between text-gray-700">

@@ -1,9 +1,8 @@
 "use client";
 
 import { use, useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { CheckCircle2, Copy, QrCode } from "lucide-react";
+import { CheckCircle2, Copy, Link2, QrCode } from "lucide-react";
 import { getKindSpec, type PaymentMethod } from "@/lib/payments";
 
 interface Booking {
@@ -32,7 +31,6 @@ export default function BookingPaymentPage({
 }) {
   // Next 15 passes params as a promise to client pages
   const { id } = use(params);
-  const router = useRouter();
 
   const [booking, setBooking] = useState<Booking | null>(null);
   const [property, setProperty] = useState<{ title: string; city: string } | null>(
@@ -44,18 +42,30 @@ export default function BookingPaymentPage({
   const [reference, setReference] = useState("");
   const [proof, setProof] = useState<File | null>(null);
   const [copied, setCopied] = useState(false);
+  // The private link's key (?t=...). Guests without an account reach their
+  // booking with it; the server also keeps it in a cookie on this browser.
+  const [accessKey, setAccessKey] = useState<string | null>(null);
+  const [keyRead, setKeyRead] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("t");
+    setAccessKey(t && /^[A-Za-z0-9_-]{16,128}$/.test(t) ? t : null);
+    setKeyRead(true);
+  }, []);
+
+  const keyHeaders = useCallback((): Record<string, string> => {
+    return accessKey ? { "x-booking-token": accessKey } : {};
+  }, [accessKey]);
+
   const load = useCallback(async () => {
     try {
-      const response = await fetch(`/api/bookings/${id}`);
-
-      if (response.status === 401) {
-        router.push("/login");
-        return;
-      }
+      const response = await fetch(`/api/bookings/${id}`, {
+        headers: keyHeaders(),
+      });
 
       const data = await response.json();
 
@@ -78,11 +88,26 @@ export default function BookingPaymentPage({
     } finally {
       setLoading(false);
     }
-  }, [id, router]);
+  }, [id, keyHeaders]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (keyRead) load();
+  }, [keyRead, load]);
+
+  const privateLink =
+    accessKey && typeof window !== "undefined"
+      ? `${window.location.origin}/bookings/${id}/pay?t=${accessKey}`
+      : "";
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(privateLink);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      // Clipboard can be blocked; the link is still on screen to copy by hand
+    }
+  };
 
   const copyNumber = async (value: string) => {
     try {
@@ -119,6 +144,7 @@ export default function BookingPaymentPage({
     try {
       const response = await fetch(`/api/bookings/${id}`, {
         method: "PATCH",
+        headers: keyHeaders(),
         body: form,
       });
 
@@ -179,6 +205,36 @@ export default function BookingPaymentPage({
           <p className="mt-2 text-gray-600">
             {property.title} · {property.city}
           </p>
+        )}
+
+        {privateLink && (
+          <section className="mt-8 rounded-2xl border border-primary-200 bg-primary-50 p-5">
+            <div className="flex items-center gap-2 font-semibold text-ink-900">
+              <Link2 className="h-4 w-4 text-primary-600" />
+              Save your private booking link
+            </div>
+            <p className="mt-1 text-sm text-gray-700">
+              This link is how you come back to this booking. Keep it to
+              yourself, since anyone with it can see your booking.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <input
+                readOnly
+                value={privateLink}
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label="Your private booking link"
+                className="min-w-0 flex-1 rounded-xl border border-sand-300 bg-white px-3 py-2 text-sm text-ink-900"
+              />
+              <button
+                type="button"
+                onClick={copyLink}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-primary-600 px-3 py-2 text-sm font-medium text-white hover:bg-primary-700"
+              >
+                <Copy className="h-4 w-4" />
+                {linkCopied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </section>
         )}
 
         <section className="mt-8 rounded-2xl border border-sand-200 bg-white p-5">

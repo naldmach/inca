@@ -11,6 +11,7 @@ interface Booking {
   property_id: number;
   guest_name: string | null;
   guest_email: string | null;
+  guest_phone?: string | null;
   check_in: string;
   check_out: string;
   guests: number;
@@ -153,6 +154,7 @@ export default function AdminBookingsPage() {
                       </p>
                       <p className="text-sm text-gray-600">
                         {booking.guest_name} · {booking.guest_email}
+                        {booking.guest_phone ? ` · ${booking.guest_phone}` : ""}
                       </p>
                       <p className="mt-1 text-sm text-gray-600">
                         {booking.check_in} → {booking.check_out} ·{" "}
