@@ -5,11 +5,10 @@ import {
   CalendarCheck,
   Key,
   MapPin,
-  Search,
-  Users,
   Wallet,
 } from "lucide-react";
 import PropertyCard, { type ListingSummary } from "@/components/PropertyCard";
+import HomeSearch, { type Place } from "@/components/HomeSearch";
 import { createClient } from "@/lib/supabase/server";
 
 // Rebuild the page in the background at most every 5 minutes, so new
@@ -37,6 +36,53 @@ async function getListings(): Promise<ListingSummary[]> {
     return (data as ListingSummary[]) ?? [];
   } catch (error) {
     console.error("Error loading listings:", error);
+    return [];
+  }
+}
+
+// Every city with an active listing, for the search suggestions
+async function getPlaces(): Promise<Place[]> {
+  try {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("properties")
+      .select("city, location")
+      .eq("status", "active")
+      .limit(1000);
+
+    if (error || !data) {
+      if (error) console.error("Error loading places:", error.message);
+      return [];
+    }
+
+    const byCity = new Map<string, Place>();
+    for (const row of data as { city: string | null; location: string | null }[]) {
+      const city = row.city?.trim();
+      if (!city) continue;
+      const existing = byCity.get(city);
+      if (existing) {
+        existing.stays += 1;
+        continue;
+      }
+      // "San Fernando, Central Luzon, Philippines" -> "Central Luzon"
+      const region =
+        (row.location || "")
+          .split(",")
+          .map((part) => part.trim())
+          .filter(
+            (part) =>
+              part &&
+              part.toLowerCase() !== city.toLowerCase() &&
+              part.toLowerCase() !== "philippines"
+          )
+          .join(", ") || "Philippines";
+      byCity.set(city, { city, region, stays: 1 });
+    }
+    return Array.from(byCity.values()).sort(
+      (a, b) => b.stays - a.stays || a.city.localeCompare(b.city)
+    );
+  } catch (error) {
+    console.error("Error loading places:", error);
     return [];
   }
 }
@@ -74,7 +120,7 @@ const steps = [
 ];
 
 export default async function HomePage() {
-  const listings = await getListings();
+  const [listings, places] = await Promise.all([getListings(), getPlaces()]);
   const featured = listings.slice(0, 6);
   const heroImage = heroImageFrom(listings);
 
@@ -122,50 +168,7 @@ export default async function HomePage() {
             </p>
           </div>
 
-          {/* Search: a plain GET form, so it works before any JS loads */}
-          <form
-            action="/properties"
-            method="get"
-            className="mt-10 grid max-w-3xl grid-cols-1 gap-2 rounded-3xl bg-white p-2 shadow-lift md:grid-cols-[1.4fr_1fr_auto]"
-          >
-            <label className="relative flex items-center rounded-2xl px-4 py-2 hover:bg-sand-50">
-              <MapPin className="mr-3 h-5 w-5 shrink-0 text-primary-600" />
-              <span className="flex w-full flex-col">
-                <span className="text-xs font-semibold text-ink-900">Where</span>
-                <input
-                  type="text"
-                  name="city"
-                  placeholder="Mandaluyong, San Fernando..."
-                  className="w-full border-0 bg-transparent p-0 text-sm focus:ring-0"
-                />
-              </span>
-            </label>
-            <label className="relative flex items-center rounded-2xl px-4 py-2 hover:bg-sand-50 md:border-l md:border-sand-200">
-              <Users className="mr-3 h-5 w-5 shrink-0 text-primary-600" />
-              <span className="flex w-full flex-col">
-                <span className="text-xs font-semibold text-ink-900">Guests</span>
-                <select
-                  name="guests"
-                  defaultValue=""
-                  className="w-full border-0 bg-transparent p-0 text-sm focus:ring-0"
-                >
-                  <option value="">Any number</option>
-                  <option value="1">1 guest</option>
-                  <option value="2">2 guests</option>
-                  <option value="3">3 guests</option>
-                  <option value="4">4 guests</option>
-                  <option value="5">5+ guests</option>
-                </select>
-              </span>
-            </label>
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-primary-600 px-7 py-4 font-semibold text-white transition-colors hover:bg-primary-700"
-            >
-              <Search className="h-5 w-5" />
-              Search stays
-            </button>
-          </form>
+          <HomeSearch places={places} />
         </div>
       </section>
 
