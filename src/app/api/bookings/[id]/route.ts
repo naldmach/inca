@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyToken } from "@/lib/auth";
-import { enabledMethods, getMethodSpec } from "@/lib/payments";
+import {
+  checkImage,
+  imageExtension,
+  PROOF_BUCKET,
+  PUBLIC_METHOD_COLUMNS,
+} from "@/lib/payments";
 
 // Force dynamic rendering for this route
 export const dynamic = "force-dynamic";
@@ -9,6 +14,7 @@ export const dynamic = "force-dynamic";
 // Resolves the booking only when the caller owns it (or is an admin). The
 // host's payout details ride on this response, so this check is what keeps
 // them from being readable by anyone with a booking id.
+// (The account name, number and QR code of each payment method.)
 async function loadOwnBooking(request: NextRequest, id: string) {
   const token = request.cookies.get("auth-token")?.value;
   if (!token) return { error: "Unauthorized", status: 401 } as const;
@@ -47,29 +53,37 @@ export async function GET(
 
   const { booking, supabase } = result;
 
-  const { data: property } = await supabase
-    .from("properties")
-    .select("id, title, city, price, images, listing_details")
-    .eq("id", booking.property_id)
-    .maybeSingle();
+  const [{ data: property }, { data: methods }] = await Promise.all([
+    supabase
+      .from("properties")
+      .select("id, title, city, price, images")
+      .eq("id", booking.property_id)
+      .maybeSingle(),
+    supabase
+      .from("payment_methods")
+      .select(PUBLIC_METHOD_COLUMNS)
+      .eq("is_active", true)
+      .order("sort_order", { ascending: true })
+      .order("id", { ascending: true }),
+  ]);
+
+  // The screenshot path is internal; the guest only needs to know one was sent.
+  const visible: Record<string, unknown> = { ...booking };
+  delete visible.payment_proof_path;
 
   return NextResponse.json({
-    booking,
-    property: property
-      ? {
-          id: property.id,
-          title: property.title,
-          city: property.city,
-          price: property.price,
-          images: property.images,
-        }
-      : null,
-    // Only the fully configured methods, so the guest never sees a partial one
-    paymentMethods: enabledMethods(property?.listing_details?.payment_methods),
-    paymentDetails: property?.listing_details?.payment_methods ?? {},
+    booking: { ...visible, has_proof: Boolean(booking.payment_proof_path) },
+    property,
+    paymentMethods: methods || [],
   });
 }
 
+/**
+ * The guest says they've paid. Multipart form:
+ *   paymentMethodId  which method they used (required)
+ *   paymentReference the reference number from the app or bank (required)
+ *   proof            a screenshot of the payment (optional image)
+ */
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -83,41 +97,91 @@ export async function PATCH(
 
   const { booking, supabase } = result;
 
-  try {
-    const body = await request.json();
-    const method = String(body.paymentMethod || "");
-    const reference = String(body.paymentReference || "").trim();
+  if (booking.payment_status === "confirmed") {
+    return NextResponse.json(
+      { error: "This booking is already paid and confirmed" },
+      { status: 409 }
+    );
+  }
 
-    if (!getMethodSpec(method)) {
+  try {
+    const form = await request.formData();
+    const methodId = Number(form.get("paymentMethodId"));
+    const rawReference = form.get("paymentReference");
+    const reference =
+      typeof rawReference === "string" ? rawReference.trim() : "";
+
+    const { data: method } = methodId
+      ? await supabase
+          .from("payment_methods")
+          .select("id, kind, is_active")
+          .eq("id", methodId)
+          .maybeSingle()
+      : { data: null };
+
+    if (!method || !method.is_active) {
       return NextResponse.json(
-        { error: "Choose a payment method" },
+        { error: "Choose how you paid" },
         { status: 400 }
       );
     }
 
-    if (!reference) {
+    if (!reference || reference.length > 100) {
       return NextResponse.json(
-        { error: "Enter the reference number from your transfer" },
+        { error: "Enter the reference number from your payment" },
         { status: 400 }
       );
+    }
+
+    let proofPath: string | null = booking.payment_proof_path ?? null;
+    const proof = form.get("proof");
+    if (proof instanceof File && proof.size > 0) {
+      const problem = checkImage(proof);
+      if (problem) {
+        return NextResponse.json({ error: problem }, { status: 400 });
+      }
+
+      const path = `booking-${booking.id}/${crypto.randomUUID()}.${imageExtension(proof)}`;
+      const { error: uploadError } = await supabase.storage
+        .from(PROOF_BUCKET)
+        .upload(path, proof, { contentType: proof.type, upsert: false });
+
+      if (uploadError) {
+        console.error("Proof upload error:", uploadError);
+        return NextResponse.json(
+          { error: "Could not upload the screenshot. Try again, or submit without it." },
+          { status: 500 }
+        );
+      }
+
+      // A resubmission replaces the earlier screenshot.
+      if (proofPath) {
+        await supabase.storage.from(PROOF_BUCKET).remove([proofPath]);
+      }
+      proofPath = path;
     }
 
     const { data: updated, error } = await supabase
       .from("bookings")
       .update({
-        payment_method: method,
+        payment_method_id: method.id,
+        payment_method: method.kind,
         payment_reference: reference,
+        payment_proof_path: proofPath,
+        payment_submitted_at: new Date().toISOString(),
         payment_status: "submitted",
       })
       .eq("id", booking.id)
-      .select("id, payment_status, payment_method, payment_reference")
+      .select("id, payment_status, payment_method, payment_method_id, payment_reference")
       .single();
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ booking: updated });
+    return NextResponse.json({
+      booking: { ...updated, has_proof: Boolean(proofPath) },
+    });
   } catch (error) {
     console.error("Payment submission error:", error);
     return NextResponse.json(

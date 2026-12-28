@@ -3,8 +3,8 @@
 import { use, useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { CheckCircle2 } from "lucide-react";
-import type { PaymentMethodSpec } from "@/lib/payments";
+import { CheckCircle2, Copy, QrCode } from "lucide-react";
+import { getKindSpec, type PaymentMethod } from "@/lib/payments";
 
 interface Booking {
   id: number;
@@ -15,8 +15,15 @@ interface Booking {
   total_price: number;
   payment_status: string;
   payment_method: string | null;
+  payment_method_id: number | null;
   payment_reference: string | null;
+  has_proof?: boolean;
 }
+
+const MAX_PROOF_BYTES = 4 * 1024 * 1024;
+
+const inputClass =
+  "mt-1 w-full rounded-xl border border-sand-300 px-3 py-2.5 text-ink-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500";
 
 export default function BookingPaymentPage({
   params,
@@ -31,13 +38,12 @@ export default function BookingPaymentPage({
   const [property, setProperty] = useState<{ title: string; city: string } | null>(
     null
   );
-  const [methods, setMethods] = useState<PaymentMethodSpec[]>([]);
-  const [details, setDetails] = useState<Record<string, Record<string, string>>>(
-    {}
-  );
+  const [methods, setMethods] = useState<PaymentMethod[]>([]);
 
-  const [selected, setSelected] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [reference, setReference] = useState("");
+  const [proof, setProof] = useState<File | null>(null);
+  const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -51,18 +57,22 @@ export default function BookingPaymentPage({
         return;
       }
 
+      const data = await response.json();
+
       if (!response.ok) {
-        const data = await response.json();
         setError(data.error || "Could not load this booking");
         return;
       }
 
-      const data = await response.json();
+      const list: PaymentMethod[] = data.paymentMethods || [];
       setBooking(data.booking);
       setProperty(data.property);
-      setMethods(data.paymentMethods || []);
-      setDetails(data.paymentDetails || {});
-      setSelected(data.booking.payment_method || data.paymentMethods?.[0]?.id || "");
+      setMethods(list);
+      setSelectedId(
+        list.find((m) => m.id === data.booking.payment_method_id)?.id ??
+          list[0]?.id ??
+          null
+      );
     } catch {
       setError("Could not load this booking.");
     } finally {
@@ -74,19 +84,42 @@ export default function BookingPaymentPage({
     load();
   }, [load]);
 
+  const copyNumber = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value.replace(/\s/g, ""));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard can be blocked; the number is still on screen
+    }
+  };
+
+  const pickProof = (file: File | null) => {
+    setError("");
+    if (file && file.size > MAX_PROOF_BYTES) {
+      setError("The screenshot must be 4 MB or smaller.");
+      setProof(null);
+      return;
+    }
+    setProof(file);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedId) return;
+
     setSubmitting(true);
     setError("");
+
+    const form = new FormData();
+    form.set("paymentMethodId", String(selectedId));
+    form.set("paymentReference", reference);
+    if (proof) form.set("proof", proof);
 
     try {
       const response = await fetch(`/api/bookings/${id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          paymentMethod: selected,
-          paymentReference: reference,
-        }),
+        body: form,
       });
 
       const data = await response.json();
@@ -106,7 +139,7 @@ export default function BookingPaymentPage({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-white">
+      <div className="min-h-screen">
         <div className="mx-auto max-w-2xl px-4 py-16">
           <p className="text-gray-600">Loading your booking...</p>
         </div>
@@ -116,9 +149,9 @@ export default function BookingPaymentPage({
 
   if (!booking) {
     return (
-      <div className="min-h-screen bg-white">
+      <div className="min-h-screen">
         <div className="mx-auto max-w-2xl px-4 py-16">
-          <p className="text-gray-900">{error || "Booking not found."}</p>
+          <p className="text-ink-900">{error || "Booking not found."}</p>
         </div>
       </div>
     );
@@ -127,17 +160,18 @@ export default function BookingPaymentPage({
   const submitted = booking.payment_status === "submitted";
   const confirmed = booking.payment_status === "confirmed";
   const rejected = booking.payment_status === "rejected";
-  const activeMethod = methods.find((m) => m.id === selected);
-  const activeDetails = selected ? details[selected] || {} : {};
+  const active = methods.find((m) => m.id === selectedId);
+  const activeKind = getKindSpec(active?.kind);
+  const total = `₱${Number(booking.total_price).toLocaleString()}`;
 
   return (
-    <div className="min-h-screen bg-white">
+    <div className="min-h-screen">
       <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6 lg:px-8">
-        <h1 className="text-3xl font-bold text-gray-900">
+        <h1 className="font-display text-3xl font-semibold text-ink-900 md:text-4xl">
           {confirmed
             ? "Booking confirmed"
             : submitted
-              ? "Payment submitted"
+              ? "Payment sent"
               : "Pay for your stay"}
         </h1>
 
@@ -147,49 +181,47 @@ export default function BookingPaymentPage({
           </p>
         )}
 
-        <section className="mt-8 rounded-xl border border-gray-200 p-5">
-          <h2 className="font-semibold text-gray-900">Booking summary</h2>
+        <section className="mt-8 rounded-2xl border border-sand-200 bg-white p-5">
+          <h2 className="font-semibold text-ink-900">Booking #{booking.id}</h2>
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex justify-between">
               <dt className="text-gray-600">Check in</dt>
-              <dd className="text-gray-900">{booking.check_in}</dd>
+              <dd className="text-ink-900">{booking.check_in}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-gray-600">Check out</dt>
-              <dd className="text-gray-900">{booking.check_out}</dd>
+              <dd className="text-ink-900">{booking.check_out}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-gray-600">Guests</dt>
-              <dd className="text-gray-900">{booking.guests}</dd>
+              <dd className="text-ink-900">{booking.guests}</dd>
             </div>
-            <div className="flex justify-between border-t border-gray-200 pt-2 font-semibold">
-              <dt className="text-gray-900">Total</dt>
-              <dd className="text-gray-900">
-                ₱{Number(booking.total_price).toLocaleString()}
-              </dd>
+            <div className="flex justify-between border-t border-sand-200 pt-2 font-semibold">
+              <dt className="text-ink-900">Total</dt>
+              <dd className="text-ink-900">{total}</dd>
             </div>
           </dl>
         </section>
 
         {rejected && (
-          <div className="mt-8 rounded-xl border border-red-200 bg-red-50 p-5">
+          <div className="mt-8 rounded-2xl border border-red-200 bg-red-50 p-5">
             <p className="font-medium text-red-900">
-              Your host could not match that reference
+              We couldn&apos;t match that payment yet
             </p>
             <p className="mt-1 text-sm text-red-800">
-              Double-check the reference number from your transfer and submit
-              it again below. Your booking is still held.
+              Check the reference number in your app or bank and send it again
+              below. Your booking is still held.
             </p>
           </div>
         )}
 
         {confirmed ? (
-          <div className="mt-8 rounded-xl border border-green-200 bg-green-50 p-5">
+          <div className="mt-8 rounded-2xl border border-green-200 bg-green-50 p-5">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-700" />
               <div>
                 <p className="font-medium text-green-900">
-                  Your host confirmed your payment
+                  Your payment is confirmed
                 </p>
                 <p className="mt-1 text-sm text-green-800">
                   Your stay is booked. See you on {booking.check_in}.
@@ -198,16 +230,17 @@ export default function BookingPaymentPage({
             </div>
           </div>
         ) : submitted ? (
-          <div className="mt-8 rounded-xl border border-green-200 bg-green-50 p-5">
+          <div className="mt-8 rounded-2xl border border-green-200 bg-green-50 p-5">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-green-700" />
               <div>
                 <p className="font-medium text-green-900">
                   Reference {booking.payment_reference} received
+                  {booking.has_proof ? ", with your screenshot" : ""}
                 </p>
                 <p className="mt-1 text-sm text-green-800">
-                  Your host will confirm the transfer and your booking will move
-                  to confirmed. Nothing further is needed from you.
+                  We&apos;ll check the payment and confirm your booking. You
+                  can come back to this page to see when it&apos;s confirmed.
                 </p>
               </div>
             </div>
@@ -218,78 +251,139 @@ export default function BookingPaymentPage({
               Browse more places
             </Link>
           </div>
+        ) : methods.length === 0 ? (
+          <div className="mt-8 rounded-2xl border border-sand-200 bg-sand-50 p-5 text-sm text-gray-700">
+            Payment options aren&apos;t set up yet. Your booking is saved, so
+            please check back soon or{" "}
+            <Link href="/contact" className="font-medium text-primary-600">
+              contact us
+            </Link>
+            .
+          </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-8 space-y-6">
             <fieldset>
-              <legend className="font-semibold text-gray-900">
-                Choose how to pay
+              <legend className="font-semibold text-ink-900">
+                1. Choose how to pay
               </legend>
-
-              <div className="mt-3 space-y-3">
+              <div className="mt-3 flex flex-wrap gap-2">
                 {methods.map((method) => (
-                  <label
+                  <button
                     key={method.id}
-                    className={`block cursor-pointer rounded-xl border p-4 transition-colors duration-200 ${
-                      selected === method.id
-                        ? "border-primary-600 bg-primary-50"
-                        : "border-gray-300 hover:border-gray-900"
+                    type="button"
+                    aria-pressed={selectedId === method.id}
+                    onClick={() => setSelectedId(method.id)}
+                    className={`rounded-full border px-4 py-2 text-sm font-medium transition-colors duration-200 ${
+                      selectedId === method.id
+                        ? "border-primary-600 bg-primary-50 text-primary-700"
+                        : "border-sand-300 bg-white text-ink-800 hover:border-ink-900"
                     }`}
                   >
-                    <span className="flex items-center gap-3">
-                      <input
-                        type="radio"
-                        name="paymentMethod"
-                        value={method.id}
-                        checked={selected === method.id}
-                        onChange={() => setSelected(method.id)}
-                        className="h-4 w-4 accent-primary-600"
-                      />
-                      <span className="font-medium text-gray-900">
-                        {method.label}
-                      </span>
-                    </span>
-                  </label>
+                    {method.label}
+                  </button>
                 ))}
               </div>
             </fieldset>
 
-            {activeMethod && (
-              <section className="rounded-xl border border-gray-200 p-5">
-                <h2 className="font-semibold text-gray-900">
-                  Send ₱{Number(booking.total_price).toLocaleString()} to
+            {active && (
+              <section className="rounded-2xl border border-sand-200 bg-white p-5">
+                <h2 className="font-semibold text-ink-900">
+                  2. Scan and send {total}
                 </h2>
-                <dl className="mt-3 space-y-2 text-sm">
-                  {activeMethod.fields.map((field) => (
-                    <div key={field.key} className="flex justify-between gap-4">
-                      <dt className="text-gray-600">{field.label}</dt>
-                      <dd className="text-right font-medium text-gray-900">
-                        {activeDetails[field.key] || "—"}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
 
-                <div className="mt-5">
-                  <label
-                    htmlFor="reference"
-                    className="block text-sm font-medium text-gray-700"
-                  >
-                    {activeMethod.referenceLabel}
-                  </label>
-                  <input
-                    id="reference"
-                    type="text"
-                    required
-                    value={reference}
-                    onChange={(e) => setReference(e.target.value)}
-                    placeholder="e.g. 0123456789"
-                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500"
-                  />
-                  <p className="mt-2 text-sm text-gray-600">
-                    Transfer the total yourself, then enter the reference number
-                    here so your host can match it.
-                  </p>
+                <div className="mt-4 flex flex-col items-center gap-5 sm:flex-row sm:items-start">
+                  <div className="flex h-56 w-56 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-sand-200 bg-white">
+                    {active.qr_image_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={active.qr_image_url}
+                        alt={`${active.label} QR code`}
+                        className="h-full w-full object-contain"
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-2 px-4 text-center text-sm text-gray-500">
+                        <QrCode className="h-10 w-10 text-gray-300" />
+                        No QR code for this one. Use the details instead.
+                      </div>
+                    )}
+                  </div>
+
+                  <dl className="w-full space-y-3 text-sm">
+                    <div>
+                      <dt className="text-gray-600">Account name</dt>
+                      <dd className="font-medium text-ink-900">{active.account_name}</dd>
+                    </div>
+                    {active.account_number && (
+                      <div>
+                        <dt className="text-gray-600">{activeKind.numberLabel}</dt>
+                        <dd className="flex items-center gap-2 font-mono font-medium text-ink-900">
+                          {active.account_number}
+                          <button
+                            type="button"
+                            onClick={() => copyNumber(active.account_number!)}
+                            className="inline-flex items-center gap-1 font-sans text-xs font-medium text-primary-600 hover:text-primary-700"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            {copied ? "Copied" : "Copy"}
+                          </button>
+                        </dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt className="text-gray-600">Amount</dt>
+                      <dd className="font-medium text-ink-900">{total}</dd>
+                    </div>
+                    {active.instructions && (
+                      <p className="rounded-lg bg-sand-50 px-3 py-2 text-gray-700">
+                        {active.instructions}
+                      </p>
+                    )}
+                  </dl>
                 </div>
+              </section>
+            )}
+
+            {active && (
+              <section className="rounded-2xl border border-sand-200 bg-white p-5">
+                <h2 className="font-semibold text-ink-900">
+                  3. Tell us you&apos;ve paid
+                </h2>
+
+                <label
+                  htmlFor="reference"
+                  className="mt-4 block text-sm font-medium text-gray-700"
+                >
+                  {activeKind.referenceLabel}
+                </label>
+                <input
+                  id="reference"
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                  placeholder="e.g. 1234 567 890123"
+                  className={inputClass}
+                />
+
+                <label
+                  htmlFor="proof"
+                  className="mt-4 block text-sm font-medium text-gray-700"
+                >
+                  Screenshot of the payment{" "}
+                  <span className="font-normal text-gray-500">(optional)</span>
+                </label>
+                <input
+                  id="proof"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => pickProof(e.target.files?.[0] ?? null)}
+                  className="mt-1 block w-full text-sm text-gray-700 file:mr-3 file:rounded-lg file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:font-medium file:text-primary-700"
+                />
+                <p className="mt-2 text-sm text-gray-600">
+                  The reference number is on the receipt screen of your app or
+                  bank. A screenshot helps us confirm faster.
+                </p>
               </section>
             )}
 
@@ -304,10 +398,10 @@ export default function BookingPaymentPage({
 
             <button
               type="submit"
-              disabled={submitting || !selected}
-              className="w-full rounded-lg bg-primary-600 px-6 py-3 font-medium text-white transition-colors duration-200 hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={submitting || !selectedId}
+              className="w-full rounded-xl bg-primary-600 px-6 py-3 font-medium text-white transition-colors duration-200 hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {submitting ? "Submitting..." : "I've sent the payment"}
+              {submitting ? "Sending..." : "I've paid"}
             </button>
           </form>
         )}

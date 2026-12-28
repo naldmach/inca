@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { enforceRateLimit } from "@/lib/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyToken } from "@/lib/auth";
-import { countNights, enabledMethods } from "@/lib/payments";
+import { countNights } from "@/lib/payments";
 
 // Force dynamic rendering for this route
 export const dynamic = "force-dynamic";
@@ -56,21 +56,11 @@ export async function POST(request: NextRequest) {
     const supabase = createAdminClient();
     const { data: property, error: propertyError } = await supabase
       .from("properties")
-      .select("id, title, price, guests, status, listing_details")
+      .select("id, title, price, guests, status")
       .eq("id", propertyId)
       .maybeSingle();
 
-    // A missing migration must not masquerade as a missing property
     if (propertyError) {
-      if (propertyError.message.includes("listing_details")) {
-        return NextResponse.json(
-          {
-            error:
-              "The listing_details column is missing. Run database/add-listing-details.sql in the Supabase SQL Editor.",
-          },
-          { status: 500 }
-        );
-      }
       return NextResponse.json(
         { error: propertyError.message },
         { status: 500 }
@@ -95,12 +85,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Without a payout destination the guest would reach the payment page
-    // with nothing to pay to.
-    const methods = enabledMethods(property.listing_details?.payment_methods);
-    if (methods.length === 0) {
+    // Without a way to pay, the guest would reach the payment page with
+    // nothing to pay to.
+    const { count: methodCount, error: methodsError } = await supabase
+      .from("payment_methods")
+      .select("id", { count: "exact", head: true })
+      .eq("is_active", true);
+
+    if (methodsError) {
       return NextResponse.json(
-        { error: "This host has not set up a way to receive payments yet" },
+        {
+          error:
+            "The payment_methods table is missing. Run database/add-payment-methods.sql in the Supabase SQL Editor.",
+        },
+        { status: 500 }
+      );
+    }
+
+    if (!methodCount) {
+      return NextResponse.json(
+        { error: "Bookings open once a payment method is set up. Please check back soon." },
         { status: 409 }
       );
     }

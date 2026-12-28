@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyToken } from "@/lib/auth";
+import { PROOF_BUCKET } from "@/lib/payments";
 
 // Force dynamic rendering for this route
 export const dynamic = "force-dynamic";
@@ -49,10 +50,44 @@ export async function GET(request: NextRequest) {
 
   const byId = new Map((properties || []).map((p) => [p.id, p]));
 
+  // Which payment method each booking used, by name.
+  const methodIds = [
+    ...new Set((bookings || []).map((b) => b.payment_method_id).filter(Boolean)),
+  ];
+  const { data: methods } = methodIds.length
+    ? await supabase
+        .from("payment_methods")
+        .select("id, kind, label")
+        .in("id", methodIds)
+    : { data: [] };
+  const methodById = new Map((methods || []).map((m) => [m.id, m]));
+
+  // Payment screenshots sit in a private bucket. Signed links last an hour,
+  // long enough to check them from this page.
+  const proofPaths = (bookings || [])
+    .map((b) => b.payment_proof_path)
+    .filter((p): p is string => Boolean(p));
+  const proofUrlByPath = new Map<string, string>();
+  if (proofPaths.length) {
+    const { data: signed } = await supabase.storage
+      .from(PROOF_BUCKET)
+      .createSignedUrls(proofPaths, 60 * 60);
+    for (const item of signed || []) {
+      if (item.path && item.signedUrl) proofUrlByPath.set(item.path, item.signedUrl);
+    }
+  }
+
   return NextResponse.json({
     bookings: (bookings || []).map((b) => ({
       ...b,
+      payment_proof_path: undefined,
       property: byId.get(b.property_id) ?? null,
+      payment_method_info: b.payment_method_id
+        ? methodById.get(b.payment_method_id) ?? null
+        : null,
+      payment_proof_url: b.payment_proof_path
+        ? proofUrlByPath.get(b.payment_proof_path) ?? null
+        : null,
     })),
   });
 }

@@ -12,6 +12,7 @@ import {
   Calendar,
   ExternalLink,
   Mail,
+  QrCode,
 } from "lucide-react";
 
 interface User {
@@ -261,6 +262,19 @@ export default function AdminDashboard() {
                 <p className="font-medium text-gray-900">Messages</p>
                 <p className="text-sm text-gray-600">
                   Read contact page messages
+                </p>
+              </div>
+            </button>
+
+            <button
+              onClick={() => router.push("/admin/payment-methods")}
+              className="flex items-center p-4 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              <QrCode className="h-5 w-5 text-primary-600 mr-3" />
+              <div className="text-left">
+                <p className="font-medium text-gray-900">Payment methods</p>
+                <p className="text-sm text-gray-600">
+                  Bank, GCash and Maya QR codes
                 </p>
               </div>
             </button>

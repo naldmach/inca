@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Check, X } from "lucide-react";
-import { getMethodSpec } from "@/lib/payments";
+import { ArrowLeft, Check, Image as ImageIcon, X } from "lucide-react";
+import { getKindSpec, getMethodSpec } from "@/lib/payments";
 
 interface Booking {
   id: number;
@@ -20,6 +20,9 @@ interface Booking {
   payment_status: string;
   payment_method: string | null;
   payment_reference: string | null;
+  payment_submitted_at?: string | null;
+  payment_method_info?: { id: number; kind: string; label: string } | null;
+  payment_proof_url?: string | null;
   property: { id: number; title: string; city: string } | null;
 }
 
@@ -128,9 +131,14 @@ export default function AdminBookingsPage() {
         ) : (
           <ul className="mt-8 space-y-4">
             {bookings.map((booking) => {
-              const method = booking.payment_method
-                ? getMethodSpec(booking.payment_method)
-                : undefined;
+              // New bookings name a payment method from the admin's list;
+              // older ones only stored the kind.
+              const methodLabel =
+                booking.payment_method_info?.label ??
+                (booking.payment_method
+                  ? getMethodSpec(booking.payment_method)?.label ??
+                    getKindSpec(booking.payment_method).label
+                  : "Payment");
               const decidable = booking.payment_status === "submitted";
 
               return (
@@ -168,13 +176,29 @@ export default function AdminBookingsPage() {
                   </div>
 
                   {booking.payment_reference && (
-                    <div className="mt-4 rounded-lg bg-gray-50 px-4 py-3 text-sm">
-                      <span className="text-gray-600">
-                        {method?.label ?? booking.payment_method} reference:{" "}
-                      </span>
-                      <span className="font-mono font-medium text-gray-900">
-                        {booking.payment_reference}
-                      </span>
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-50 px-4 py-3 text-sm">
+                      <div>
+                        <span className="text-gray-600">{methodLabel} reference: </span>
+                        <span className="font-mono font-medium text-gray-900">
+                          {booking.payment_reference}
+                        </span>
+                        {booking.payment_submitted_at && (
+                          <span className="ml-2 text-gray-500">
+                            sent {new Date(booking.payment_submitted_at).toLocaleString("en-PH")}
+                          </span>
+                        )}
+                      </div>
+                      {booking.payment_proof_url && (
+                        <a
+                          href={booking.payment_proof_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-medium text-primary-600 hover:text-primary-700"
+                        >
+                          <ImageIcon className="h-4 w-4" />
+                          View screenshot
+                        </a>
+                      )}
                     </div>
                   )}
 
