@@ -45,8 +45,10 @@ export default function ContactPage() {
         <div className="mx-auto max-w-6xl px-4 pb-12 pt-14 sm:px-6 lg:px-8">
           <p className="eyebrow">Contact</p>
           <h1 className="mt-3 max-w-2xl font-display text-4xl font-semibold leading-tight text-ink-900 md:text-5xl">
-            Questions before you book? <br className="hidden md:block" />
-            <span className="italic text-primary-600">We&apos;re happy to help.</span>
+            Questions before you book?{" "}
+            <span className="italic text-primary-600 md:block">
+              We&apos;re happy to help.
+            </span>
           </h1>
           <p className="mt-4 max-w-xl text-lg text-gray-600">
             Ask about a unit, your dates, payment or hosting with us. You&apos;ll
