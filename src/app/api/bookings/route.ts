@@ -105,6 +105,30 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Pending requests hold their dates too, so two guests can't both be
+    // waiting on the same nights. The database constraint in
+    // database/add-booking-overlap-guard.sql backs this up for requests
+    // that arrive at the same moment.
+    const { data: clash, error: clashError } = await supabase
+      .from("bookings")
+      .select("id")
+      .eq("property_id", property.id)
+      .in("status", ["pending", "confirmed"])
+      .lt("check_in", checkOut)
+      .gt("check_out", checkIn)
+      .limit(1);
+
+    if (clashError) {
+      return NextResponse.json({ error: clashError.message }, { status: 500 });
+    }
+
+    if (clash && clash.length > 0) {
+      return NextResponse.json(
+        { error: "Those dates are already booked. Please pick other dates." },
+        { status: 409 }
+      );
+    }
+
     const { data: booking, error } = await supabase
       .from("bookings")
       .insert({
@@ -124,6 +148,13 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error) {
+      // 23P01: the overlap constraint caught a booking made a moment earlier
+      if (error.code === "23P01") {
+        return NextResponse.json(
+          { error: "Those dates are already booked. Please pick other dates." },
+          { status: 409 }
+        );
+      }
       if (/user_id|payment_status|nights/.test(error.message)) {
         return NextResponse.json(
           {
