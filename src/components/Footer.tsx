@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import Logo from "@/components/Logo";
 
 const links = [
@@ -12,13 +11,6 @@ const links = [
 ];
 
 export default function Footer() {
-  const pathname = usePathname();
-
-  // The listing wizard is a focused full-screen flow, like the navbar rule
-  if (pathname.startsWith("/become-a-host/start")) {
-    return null;
-  }
-
   return (
     <footer className="bg-ink-900 text-ink-100">
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">

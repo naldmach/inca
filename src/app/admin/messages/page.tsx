@@ -16,11 +16,22 @@ interface ContactMessage {
   created_at: string;
 }
 
+// Matches RESET_REQUEST_SUBJECT in lib/password-reset.ts, which is server-only
+const RESET_REQUEST_SUBJECT = "Password reset request";
+
+interface ResetLink {
+  link: string;
+  name: string;
+  email: string;
+}
+
 export default function AdminMessagesPage() {
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [resetLinks, setResetLinks] = useState<Record<number, ResetLink | string>>({});
+  const [copiedId, setCopiedId] = useState<number | null>(null);
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -65,6 +76,36 @@ export default function AdminMessagesPage() {
       }
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const makeResetLink = async (m: ContactMessage) => {
+    setBusyId(m.id);
+    try {
+      const response = await fetch("/api/admin/password-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: m.email }),
+      });
+      const data = await response.json().catch(() => ({}));
+      setResetLinks((prev) => ({
+        ...prev,
+        [m.id]: response.ok ? (data as ResetLink) : data.error || "Could not make a link",
+      }));
+    } catch {
+      setResetLinks((prev) => ({ ...prev, [m.id]: "Network error. Try again." }));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const copyLink = async (id: number, link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      // The link is shown on screen, so it can still be copied by hand
     }
   };
 
@@ -138,6 +179,63 @@ export default function AdminMessagesPage() {
                 <p className="mt-3 font-semibold text-gray-800">{m.subject}</p>
               )}
               <p className="mt-2 whitespace-pre-line text-gray-700">{m.message}</p>
+
+              {m.subject === RESET_REQUEST_SUBJECT && (
+                <div className="mt-4 rounded-xl bg-sand-50 p-4 text-sm">
+                  {(() => {
+                    const result = resetLinks[m.id];
+                    if (!result) {
+                      return (
+                        <button
+                          type="button"
+                          disabled={busyId === m.id}
+                          onClick={() => makeResetLink(m)}
+                          className="btn-primary px-4 py-2 text-sm disabled:opacity-50"
+                        >
+                          Make reset link
+                        </button>
+                      );
+                    }
+                    if (typeof result === "string") {
+                      return <p className="text-red-700">{result}</p>;
+                    }
+                    return (
+                      <div className="space-y-3">
+                        <p className="text-gray-700">
+                          Send this link to {result.name || result.email}. It works once and
+                          lasts 24 hours.
+                        </p>
+                        <input
+                          readOnly
+                          value={result.link}
+                          onFocus={(e) => e.target.select()}
+                          aria-label="Reset link"
+                          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-mono text-xs text-gray-800"
+                        />
+                        <div className="flex flex-wrap gap-3">
+                          <button
+                            type="button"
+                            onClick={() => copyLink(m.id, result.link)}
+                            className="btn-outline px-4 py-2 text-sm"
+                          >
+                            {copiedId === m.id ? "Copied" : "Copy link"}
+                          </button>
+                          <a
+                            href={`mailto:${result.email}?subject=${encodeURIComponent(
+                              "Your InCA Homes password reset link"
+                            )}&body=${encodeURIComponent(
+                              `Hi ${result.name || ""},\n\nHere is your link to set a new password for InCA Homes. It works once and lasts 24 hours:\n\n${result.link}\n\nInCA Homes`
+                            )}`}
+                            className="btn-primary px-4 py-2 text-sm"
+                          >
+                            Email it
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
 
               <div className="mt-4 flex gap-3">
                 <a

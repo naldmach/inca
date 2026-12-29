@@ -5,7 +5,7 @@ import { createAdminClient } from './supabase/admin';
 // Read lazily rather than at module load, so a missing value surfaces as a
 // clear runtime error instead of breaking the build or, worse, silently
 // signing tokens with a fallback string that is public in this repo.
-function getJwtSecret(): string {
+export function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
 
   if (!secret) {

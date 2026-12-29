@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Upload, X } from "lucide-react";
@@ -55,6 +55,15 @@ const inputClass =
   "mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500";
 const labelClass = "block text-sm font-medium text-gray-700";
 
+interface PlaceSuggestion {
+  label: string;
+  street: string;
+  city: string;
+  province: string;
+  latitude: number | null;
+  longitude: number | null;
+}
+
 export default function AddListingPage() {
   const [draft, setDraft] = useState<ListingDraft>({
     ...emptyDraft,
@@ -72,7 +81,65 @@ export default function AddListingPage() {
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [preparing, setPreparing] = useState(false);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [activeSuggestion, setActiveSuggestion] = useState(-1);
+  const [addressQuery, setAddressQuery] = useState("");
+  const suggestRequest = useRef(0);
   const router = useRouter();
+
+  // Look up addresses a moment after the host stops typing
+  useEffect(() => {
+    const q = addressQuery.trim();
+    if (q.length < 3) {
+      setSuggestions([]);
+      return;
+    }
+    const requestId = ++suggestRequest.current;
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/places?q=${encodeURIComponent(q)}`);
+        if (!response.ok) return;
+        const data = await response.json();
+        if (requestId !== suggestRequest.current) return;
+        setSuggestions(Array.isArray(data.suggestions) ? data.suggestions : []);
+        setActiveSuggestion(-1);
+      } catch {
+        // Typing the address by hand still works
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [addressQuery]);
+
+  const pickSuggestion = (s: PlaceSuggestion) => {
+    setDraft((prev) => ({
+      ...prev,
+      street: s.street,
+      city: s.city || prev.city,
+      province: s.province || prev.province,
+      latitude: s.latitude,
+      longitude: s.longitude,
+    }));
+    setSuggestions([]);
+    setSuggestOpen(false);
+    setAddressQuery("");
+  };
+
+  const onStreetKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!suggestOpen || suggestions.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveSuggestion((i) => (i + 1) % suggestions.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveSuggestion((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+    } else if (e.key === "Enter" && activeSuggestion >= 0) {
+      e.preventDefault();
+      pickSuggestion(suggestions[activeSuggestion]);
+    } else if (e.key === "Escape") {
+      setSuggestOpen(false);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -186,7 +253,7 @@ export default function AddListingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-white">
+    <div className="bg-white">
       <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6 lg:px-8">
         <h1 className="text-3xl font-bold text-gray-900">Add your place</h1>
         <p className="mt-2 text-gray-600">
@@ -243,18 +310,63 @@ export default function AddListingPage() {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <div>
+              <div className="relative">
                 <label htmlFor="street" className={labelClass}>
                   Building or street address
                 </label>
                 <input
                   id="street"
                   type="text"
+                  role="combobox"
+                  aria-expanded={suggestOpen && suggestions.length > 0}
+                  aria-controls="street-suggestions"
+                  aria-autocomplete="list"
+                  aria-activedescendant={
+                    activeSuggestion >= 0 ? `street-option-${activeSuggestion}` : undefined
+                  }
                   value={draft.street}
-                  onChange={(e) => set("street", e.target.value)}
-                  autoComplete="street-address"
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    // A typed change means the earlier pick's pin may no longer fit
+                    setDraft((prev) => ({ ...prev, street: value, latitude: null, longitude: null }));
+                    setAddressQuery(value);
+                    setSuggestOpen(true);
+                  }}
+                  onKeyDown={onStreetKeyDown}
+                  onFocus={() => setSuggestOpen(true)}
+                  onBlur={() => setTimeout(() => setSuggestOpen(false), 150)}
+                  placeholder="Start typing, then pick from the list"
+                  autoComplete="off"
                   className={inputClass}
                 />
+                {suggestOpen && suggestions.length > 0 && (
+                  <ul
+                    id="street-suggestions"
+                    role="listbox"
+                    className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg sm:w-[calc(200%+1rem)]"
+                  >
+                    {suggestions.map((s, i) => (
+                      <li
+                        key={s.label}
+                        id={`street-option-${i}`}
+                        role="option"
+                        aria-selected={i === activeSuggestion}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          pickSuggestion(s);
+                        }}
+                        className={`cursor-pointer px-3 py-2 text-sm text-gray-800 ${
+                          i === activeSuggestion ? "bg-primary-50" : "hover:bg-gray-50"
+                        }`}
+                      >
+                        {s.label}
+                      </li>
+                    ))}
+                    <li className="px-3 pt-1 text-xs text-gray-400" aria-hidden="true">
+                      Suggestions from OpenStreetMap
+                    </li>
+                  </ul>
+                )}
               </div>
               <div>
                 <label htmlFor="unit" className={labelClass}>
