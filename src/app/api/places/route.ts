@@ -27,6 +27,42 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+// Independent cities that OSM files under no province
+const CITY_PROVINCE: Record<string, string> = {
+  angeles: "Pampanga",
+  olongapo: "Zambales",
+  baguio: "Benguet",
+  "cebu city": "Cebu",
+  cebu: "Cebu",
+  "lapu-lapu": "Cebu",
+  mandaue: "Cebu",
+  "davao city": "Davao del Sur",
+  davao: "Davao del Sur",
+  "iloilo city": "Iloilo",
+  bacolod: "Negros Occidental",
+  "cagayan de oro": "Misamis Oriental",
+  "general santos": "South Cotabato",
+  "zamboanga city": "Zamboanga del Sur",
+  "puerto princesa": "Palawan",
+  lucena: "Quezon",
+  naga: "Camarines Sur",
+  "tacloban": "Leyte",
+};
+
+/**
+ * In OSM's Philippine data "county" is usually the province and "state" the
+ * region. Metro Manila is split into districts with no province, and some
+ * cities sit under no province at all. When none of these give a clear
+ * province the field is left for the host to type.
+ */
+function provinceFor(city: string, county: string, state: string): string {
+  if (/manila district|metro manila|national capital/i.test(`${county} ${state}`)) {
+    return "Metro Manila";
+  }
+  if (county && !/district/i.test(county)) return county;
+  return CITY_PROVINCE[city.toLowerCase()] || "";
+}
+
 function toSuggestion(feature: PhotonFeature): PlaceSuggestion | null {
   const p = feature.properties || {};
   if (text(p.countrycode).toUpperCase() !== "PH") return null;
@@ -39,9 +75,7 @@ function toSuggestion(feature: PhotonFeature): PlaceSuggestion | null {
   const street = [name, streetLine].filter((part, i, all) => part && all.indexOf(part) === i).join(", ");
 
   const city = text(p.city) || text(p.town) || text(p.locality) || text(p.district);
-  // In OSM's Philippine data the province sits in "county" and the region in
-  // "state". Metro Manila has no province, so its region is used instead.
-  const province = text(p.county) || text(p.state);
+  const province = provinceFor(city, text(p.county), text(p.state));
 
   if (!street && !city) return null;
 
