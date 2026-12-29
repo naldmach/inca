@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Missing draft" }, { status: 400 });
     }
 
-    const draft = JSON.parse(raw) as ListingDraft;
+    const draft = JSON.parse(raw) as ListingDraft & { publishNow?: boolean };
 
     if (!draft.title?.trim()) {
       return NextResponse.json({ error: "Title is required" }, { status: 400 });
@@ -86,7 +86,8 @@ export async function POST(request: NextRequest) {
         bathrooms: bathrooms || 1,
         amenities: draft.amenities || [],
         images: uploaded,
-        status: "draft",
+        // The one-page form can show the listing to guests straight away
+        status: draft.publishNow === true ? "active" : "draft",
         user_id: decoded.id,
         listing_details: toListingDetails(draft),
       })

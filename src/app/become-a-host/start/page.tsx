@@ -1,70 +1,91 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import dynamic from "next/dynamic";
+import { Upload, X } from "lucide-react";
 import {
-  BOOKING_SETTINGS,
   DESCRIPTION_MAX,
   GUEST_FAVOURITE_AMENITIES,
-  HIGHLIGHTS,
   ListingDraft,
-  MAX_HIGHLIGHTS,
-  MIN_PHOTOS,
-  OCCUPANCY_OPTIONS,
-  PRIVACY_TYPES,
-  PROPERTY_TYPES,
   SAFETY_AMENITIES,
-  STANDOUT_AMENITIES,
-  STEPS,
   TITLE_MAX,
   emptyDraft,
-  validateStep,
 } from "@/lib/listing-wizard";
-import { PAYMENT_METHODS } from "@/lib/payments";
-import {
-  ChipSelect,
-  ChoiceGrid,
-  ChoiceList,
-  CounterRow,
-  IntroStep,
-  MultiSelectGrid,
-  PhotosStep,
-  StepHeading,
-  TextStep,
-} from "@/components/host/WizardSteps";
+import { CounterRow } from "@/components/host/WizardSteps";
 
-// Leaflet touches window on import, so it can never run during SSR
-const LocationMap = dynamic(() => import("@/components/host/LocationMap"), {
-  ssr: false,
-  loading: () => (
-    <div className="h-[420px] w-full animate-pulse rounded-2xl bg-gray-100" />
-  ),
-});
-
+// The landing page hands the typed address over in sessionStorage
 const HOST_ADDRESS_KEY = "inca:host-listing-address";
 
-export default function ListingWizardPage() {
-  const [stepIndex, setStepIndex] = useState(0);
-  const [draft, setDraft] = useState<ListingDraft>(emptyDraft);
+// Short list that fits the condo-style units this site rents out
+const PLACE_TYPES = ["Condo", "Apartment", "Studio", "House", "Townhouse"];
+
+const AMENITY_OPTIONS = [...GUEST_FAVOURITE_AMENITIES, "Pool", ...SAFETY_AMENITIES];
+
+// Vercel refuses request bodies over 4.5 MB, so photos are shrunk in the
+// browser before upload. A 1600px JPEG is usually 200 to 500 KB.
+const MAX_PHOTO_EDGE = 1600;
+const MAX_PHOTOS = 8;
+
+async function shrinkPhoto(file: File): Promise<File> {
+  if (!file.type.startsWith("image/")) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_PHOTO_EDGE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.82)
+    );
+    if (!blob) return file;
+    const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+    return new File([blob], name, { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+}
+
+type Access = "checking" | "admin" | "other";
+
+const inputClass =
+  "mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500";
+const labelClass = "block text-sm font-medium text-gray-700";
+
+export default function AddListingPage() {
+  const [draft, setDraft] = useState<ListingDraft>({
+    ...emptyDraft,
+    privacyType: "entire",
+    propertyType: "Condo",
+    bathroomsPrivate: 1,
+    weekendAdjustment: 0,
+    // No map step, so no made-up pin either
+    latitude: null,
+    longitude: null,
+    showPreciseLocation: false,
+  });
+  const [showNow, setShowNow] = useState(true);
+  const [access, setAccess] = useState<Access>("checking");
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const router = useRouter();
 
-  const step = STEPS[stepIndex];
-  const isLast = stepIndex === STEPS.length - 1;
-
-  // Carry over whatever was typed on the landing page
   useEffect(() => {
     try {
       const stored = sessionStorage.getItem(HOST_ADDRESS_KEY);
-      if (stored) {
-        setDraft((prev) => ({ ...prev, street: stored }));
-      }
+      if (stored) setDraft((prev) => ({ ...prev, street: stored }));
     } catch {
       // sessionStorage can be unavailable in private browsing
     }
+
+    fetch("/api/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((me) => setAccess(me?.user?.role === "admin" ? "admin" : "other"))
+      .catch(() => setAccess("other"));
   }, []);
 
   const set = <K extends keyof ListingDraft>(key: K, value: ListingDraft[K]) => {
@@ -72,39 +93,59 @@ export default function ListingWizardPage() {
     setError("");
   };
 
-  const progress = useMemo(() => {
-    return [0, 1, 2].map((section) => {
-      const inSection = STEPS.filter((s) => s.section === section);
-      const done = STEPS.slice(0, stepIndex + 1).filter(
-        (s) => s.section === section
-      ).length;
-      return Math.min(1, done / inSection.length);
-    });
-  }, [stepIndex]);
-
-  const handleNext = async () => {
-    const problem = validateStep(step.id, draft);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-
-    if (!isLast) {
-      setStepIndex((i) => i + 1);
-      window.scrollTo({ top: 0 });
-      return;
-    }
-
-    await publish();
+  const addPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    setPreparing(true);
+    const room = MAX_PHOTOS - draft.photos.length;
+    const shrunk = await Promise.all(files.slice(0, room).map(shrinkPhoto));
+    setPreparing(false);
+    setDraft((prev) => ({ ...prev, photos: [...prev.photos, ...shrunk] }));
+    setError(
+      files.length > room
+        ? `You can add up to ${MAX_PHOTOS} photos here.`
+        : ""
+    );
   };
 
-  const publish = async () => {
+  const toggleAmenity = (name: string) => {
+    set(
+      "amenities",
+      draft.amenities.includes(name)
+        ? draft.amenities.filter((a) => a !== name)
+        : [...draft.amenities, name]
+    );
+  };
+
+  const problem = (): string | null => {
+    if (!draft.title.trim()) return "Give your place a name";
+    if (!draft.street.trim()) return "Enter the building or street address";
+    if (!draft.city.trim()) return "Enter the city";
+    if (!draft.province.trim()) return "Enter the province";
+    if (draft.guests < 1) return "Add at least one guest";
+    if (!(draft.basePrice > 0)) return "Set a price per night";
+    if (draft.photos.length < 1) return "Add at least one photo";
+    return null;
+  };
+
+  const publish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const issue = problem();
+    if (issue) {
+      setError(issue);
+      return;
+    }
+
     setPublishing(true);
     setError("");
 
     try {
       const form = new FormData();
-      form.append("draft", JSON.stringify({ ...draft, photos: undefined }));
+      form.append(
+        "draft",
+        JSON.stringify({ ...draft, photos: undefined, publishNow: showNow })
+      );
       draft.photos.forEach((photo) => form.append("photos", photo));
 
       const response = await fetch("/api/host/listings", {
@@ -112,17 +153,21 @@ export default function ListingWizardPage() {
         body: form,
       });
 
-      const data = await response.json();
+      if (response.status === 413) {
+        setError("Those photos are too large together. Remove one or two and try again.");
+        return;
+      }
+
+      const data = await response.json().catch(() => ({}));
 
       if (response.status === 401 || response.status === 403) {
-        setError(
-          "You need a host account to publish. Log in as a host and your answers will still be here."
-        );
+        setAccess("other");
+        setError("Log in with the InCA Homes admin account to add a listing.");
         return;
       }
 
       if (!response.ok) {
-        setError(data.error || "Could not publish your listing");
+        setError(data.error || "Could not save your listing");
         return;
       }
 
@@ -141,223 +186,118 @@ export default function ListingWizardPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-white">
-      {/* Wizard chrome replaces the site nav, matching the reference flow */}
-      <header className="flex items-center justify-between px-6 py-6 lg:px-12">
-        <Link href="/" className="flex items-center space-x-2">
-          <span className="text-2xl font-bold text-primary-600">InCA</span>
-          <span className="text-lg font-medium text-gray-700">Homes</span>
-        </Link>
+    <div className="min-h-screen bg-white">
+      <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6 lg:px-8">
+        <h1 className="text-3xl font-bold text-gray-900">Add your place</h1>
+        <p className="mt-2 text-gray-600">
+          One page. Only the name, address, price and one photo are needed.
+        </p>
 
-        <div className="flex items-center gap-3">
-          <Link
-            href="/contact"
-            className="rounded-full border border-gray-300 px-4 py-2 text-sm font-medium text-gray-900 transition-shadow duration-200 hover:shadow-md"
-          >
-            Questions?
-          </Link>
-          <Link
-            href="/"
-            className="rounded-full border border-gray-300 px-4 py-2 text-sm font-medium text-gray-900 transition-shadow duration-200 hover:shadow-md"
-          >
-            Save &amp; exit
-          </Link>
-        </div>
-      </header>
-
-      <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-10">
-        {renderStep()}
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-8 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700"
-          >
-            {error}
+        {access === "other" && (
+          <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-5 text-sm text-gray-700">
+            Listings are added by the InCA Homes team.{" "}
+            <Link href="/login" className="font-medium text-primary-600 underline">
+              Log in with the admin account
+            </Link>{" "}
+            to add one, or{" "}
+            <Link href="/contact" className="font-medium text-primary-600 underline">
+              send us a message
+            </Link>{" "}
+            about your place.
           </div>
         )}
-      </main>
 
-      <footer className="sticky bottom-0 border-t border-gray-200 bg-white">
-        <div className="flex gap-2 px-0">
-          {progress.map((value, index) => (
-            <div key={index} className="h-1 flex-1 bg-gray-200">
-              <div
-                className="h-1 bg-gray-900 transition-all duration-300"
-                style={{ width: `${value * 100}%` }}
+        <form onSubmit={publish} noValidate className="mt-8 space-y-10">
+          <section className="space-y-4">
+            <h2 className="text-sm font-semibold text-gray-900">1. Your place</h2>
+
+            <div>
+              <label htmlFor="title" className={labelClass}>
+                Listing name
+              </label>
+              <input
+                id="title"
+                type="text"
+                maxLength={TITLE_MAX}
+                value={draft.title}
+                onChange={(e) => set("title", e.target.value)}
+                placeholder="Cozy studio near Rockwell"
+                className={inputClass}
               />
             </div>
-          ))}
-        </div>
 
-        <div className="flex items-center justify-between px-6 py-4 lg:px-12">
-          <button
-            type="button"
-            onClick={() => {
-              setStepIndex((i) => Math.max(0, i - 1));
-              setError("");
-            }}
-            disabled={stepIndex === 0}
-            className="rounded-lg px-4 py-2 font-medium text-gray-900 underline disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Back
-          </button>
-
-          <button
-            type="button"
-            onClick={handleNext}
-            disabled={publishing}
-            className="rounded-lg bg-gray-900 px-8 py-3 font-medium text-white transition-colors duration-200 hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {publishing ? "Publishing..." : isLast ? "Publish" : "Next"}
-          </button>
-        </div>
-      </footer>
-    </div>
-  );
-
-  function renderStep() {
-    switch (step.id) {
-      case "about-your-place":
-        return (
-          <IntroStep
-            step={1}
-            title="Tell us about your place"
-            body="In this step, we'll ask you which type of property you have and if guests will book the entire place or just a room. Then let us know the location and how many guests can stay."
-            image="https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=1200"
-          />
-        );
-
-      case "address":
-        return (
-          <div>
-            <StepHeading title="Confirm your address" />
-            <div className="space-y-4">
-              {(
-                [
-                  ["country", "Country / region"],
-                  ["unit", "Unit, level, etc. (if applicable)"],
-                  ["building", "Building name (if applicable)"],
-                  ["street", "Street address"],
-                  ["district", "Barangay / district (if applicable)"],
-                  ["city", "City / municipality"],
-                  ["zipCode", "ZIP code"],
-                  ["province", "Province"],
-                ] as [keyof ListingDraft, string][]
-              ).map(([field, label]) => (
-                <div key={field}>
-                  <label
-                    htmlFor={field}
-                    className="block text-sm font-medium text-gray-700"
-                  >
-                    {label}
-                  </label>
-                  <input
-                    id={field}
-                    type="text"
-                    value={String(draft[field] ?? "")}
-                    onChange={(e) => set(field, e.target.value as never)}
-                    className="mt-1 w-full rounded-lg border border-gray-300 px-4 py-3 text-gray-900 focus:border-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
-                  />
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-
-      case "structure":
-        return (
-          <div>
-            <StepHeading title="Which of these best describes your place?" />
-            <ChoiceGrid
-              options={PROPERTY_TYPES}
-              value={draft.propertyType}
-              onChange={(v) => set("propertyType", v)}
-            />
-          </div>
-        );
-
-      case "privacy-type":
-        return (
-          <div>
-            <StepHeading title="What type of place will guests have?" />
-            <ChoiceList
-              options={PRIVACY_TYPES}
-              value={draft.privacyType}
-              onChange={(v) => set("privacyType", v)}
-            />
-          </div>
-        );
-
-      case "location":
-        return (
-          <div>
-            <StepHeading
-              title="Is the pin in the right spot?"
-              subtitle="Your address is only shared with guests after they've made a reservation. Drag the pin or click the map to reposition it."
-            />
-            <LocationMap
-              latitude={draft.latitude ?? 14.5794}
-              longitude={draft.longitude ?? 121.0359}
-              onChange={(lat, lng) => {
-                setDraft((prev) => ({ ...prev, latitude: lat, longitude: lng }));
-              }}
-            />
-          </div>
-        );
-
-      case "location-privacy":
-        return (
-          <div>
-            <StepHeading
-              title="Choose how guests see your location on a map"
-              subtitle="We only share your address after guests book. Until then, they'll see an approximate location."
-            />
-            <LocationMap
-              latitude={draft.latitude ?? 14.5794}
-              longitude={draft.longitude ?? 121.0359}
-              onChange={() => {}}
-              zoom={draft.showPreciseLocation ? 16 : 13}
-              interactive={false}
-            />
-            <div className="mt-6 flex items-center justify-between rounded-xl border border-gray-200 p-5">
-              <div>
-                <p className="font-medium text-gray-900">
-                  Show precise location
-                </p>
-                <p className="mt-1 text-sm text-gray-600">
-                  Let guests see your home&apos;s exact location on the map
-                  before they book.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={draft.showPreciseLocation}
-                onClick={() =>
-                  set("showPreciseLocation", !draft.showPreciseLocation)
-                }
-                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors duration-200 ${
-                  draft.showPreciseLocation ? "bg-gray-900" : "bg-gray-300"
-                }`}
+            <div>
+              <label htmlFor="propertyType" className={labelClass}>
+                Type of place
+              </label>
+              <select
+                id="propertyType"
+                value={draft.propertyType}
+                onChange={(e) => set("propertyType", e.target.value)}
+                className={inputClass}
               >
-                <span
-                  className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all duration-200 ${
-                    draft.showPreciseLocation ? "left-6" : "left-1"
-                  }`}
-                />
-              </button>
+                {PLACE_TYPES.map((type) => (
+                  <option key={type}>{type}</option>
+                ))}
+              </select>
             </div>
-          </div>
-        );
 
-      case "floor-plan":
-        return (
-          <div>
-            <StepHeading
-              title="Let's start with the basics"
-              subtitle="How many people can stay here?"
-            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="street" className={labelClass}>
+                  Building or street address
+                </label>
+                <input
+                  id="street"
+                  type="text"
+                  value={draft.street}
+                  onChange={(e) => set("street", e.target.value)}
+                  autoComplete="street-address"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="unit" className={labelClass}>
+                  Unit or floor (optional)
+                </label>
+                <input
+                  id="unit"
+                  type="text"
+                  value={draft.unit}
+                  onChange={(e) => set("unit", e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="city" className={labelClass}>
+                  City
+                </label>
+                <input
+                  id="city"
+                  type="text"
+                  value={draft.city}
+                  onChange={(e) => set("city", e.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="province" className={labelClass}>
+                  Province
+                </label>
+                <input
+                  id="province"
+                  type="text"
+                  value={draft.province}
+                  onChange={(e) => set("province", e.target.value)}
+                  placeholder="Metro Manila"
+                  className={inputClass}
+                />
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <h2 className="text-sm font-semibold text-gray-900">2. Room for</h2>
             <CounterRow
               label="Guests"
               value={draft.guests}
@@ -373,330 +313,156 @@ export default function ListingWizardPage() {
               label="Beds"
               value={draft.beds}
               onChange={(v) => set("beds", v)}
+              min={1}
             />
+            <CounterRow
+              label="Bathrooms"
+              value={draft.bathroomsPrivate}
+              onChange={(v) => set("bathroomsPrivate", v)}
+              min={1}
+            />
+          </section>
 
-            <fieldset className="mt-8">
-              <legend className="font-semibold text-gray-900">
-                Does every bedroom have a lock?
-              </legend>
-              <div className="mt-3 space-y-3">
-                {["Yes", "No"].map((option) => (
-                  <label key={option} className="flex items-center gap-3">
-                    <input
-                      type="radio"
-                      name="bedroomLock"
-                      value={option}
-                      checked={draft.bedroomLock === option}
-                      onChange={() => set("bedroomLock", option)}
-                      className="h-4 w-4 accent-gray-900"
+          <section>
+            <h2 className="text-sm font-semibold text-gray-900">3. Photos</h2>
+            <p className="mt-1 text-sm text-gray-600">
+              Add at least one. Five or more helps guests decide.
+            </p>
+            <label className="mt-3 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 py-8 transition-colors duration-200 hover:border-primary-500">
+              <Upload className="h-8 w-8 text-gray-500" />
+              <span className="mt-3 rounded-lg bg-white px-4 py-2 text-sm font-medium text-gray-900 shadow-sm">
+                {preparing ? "Preparing photos..." : "Add photos"}
+              </span>
+              <span className="mt-2 text-xs text-gray-600">
+                {draft.photos.length} of {MAX_PHOTOS} added. The first one is the cover.
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={addPhotos}
+                disabled={preparing || draft.photos.length >= MAX_PHOTOS}
+                className="sr-only"
+              />
+            </label>
+
+            {draft.photos.length > 0 && (
+              <ul className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4">
+                {draft.photos.map((photo, index) => (
+                  <li
+                    key={`${photo.name}-${index}`}
+                    className="relative overflow-hidden rounded-lg border border-gray-200"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={URL.createObjectURL(photo)}
+                      alt={`Listing photo ${index + 1}`}
+                      className="aspect-square w-full object-cover"
                     />
-                    <span className="text-gray-900">{option}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        set(
+                          "photos",
+                          draft.photos.filter((_, i) => i !== index)
+                        )
+                      }
+                      aria-label={`Remove photo ${index + 1}`}
+                      className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow-sm hover:bg-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="space-y-4">
+            <h2 className="text-sm font-semibold text-gray-900">4. Details</h2>
+
+            <div>
+              <label htmlFor="description" className={labelClass}>
+                Description (optional)
+              </label>
+              <textarea
+                id="description"
+                rows={4}
+                maxLength={DESCRIPTION_MAX}
+                value={draft.description}
+                onChange={(e) => set("description", e.target.value)}
+                placeholder="What guests will like about staying here"
+                className={inputClass}
+              />
+            </div>
+
+            <fieldset>
+              <legend className={labelClass}>What it has (optional)</legend>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {AMENITY_OPTIONS.map((name) => (
+                  <label key={name} className="flex items-center gap-2 text-sm text-gray-900">
+                    <input
+                      type="checkbox"
+                      checked={draft.amenities.includes(name)}
+                      onChange={() => toggleAmenity(name)}
+                      className="h-4 w-4 accent-primary-600"
+                    />
+                    {name}
                   </label>
                 ))}
               </div>
             </fieldset>
-          </div>
-        );
+          </section>
 
-      case "bathrooms":
-        return (
-          <div>
-            <StepHeading title="What kind of bathrooms are available to guests?" />
-            <CounterRow
-              label="Private and attached"
-              description="It's connected to the guest's room and is just for them."
-              value={draft.bathroomsPrivate}
-              onChange={(v) => set("bathroomsPrivate", v)}
+          <section>
+            <h2 className="text-sm font-semibold text-gray-900">5. Price</h2>
+            <label htmlFor="basePrice" className={`mt-3 ${labelClass}`}>
+              Price per night (₱)
+            </label>
+            <input
+              id="basePrice"
+              type="number"
+              min={1}
+              value={draft.basePrice || ""}
+              onChange={(e) => set("basePrice", Number(e.target.value))}
+              className={inputClass}
             />
-            <CounterRow
-              label="Dedicated"
-              description="It's private, but accessed via a shared space, like a hallway."
-              value={draft.bathroomsDedicated}
-              onChange={(v) => set("bathroomsDedicated", v)}
-            />
-            <CounterRow
-              label="Shared"
-              description="It's shared with other people."
-              value={draft.bathroomsShared}
-              onChange={(v) => set("bathroomsShared", v)}
-            />
-          </div>
-        );
-
-      case "occupancy":
-        return (
-          <div>
-            <StepHeading
-              title="Who else might be there?"
-              subtitle="Guests need to know whether they'll encounter other people during their stay."
-            />
-            <MultiSelectGrid
-              options={OCCUPANCY_OPTIONS}
-              values={draft.occupancy}
-              onChange={(v) => set("occupancy", v)}
-            />
-            <p className="mt-6 text-sm text-gray-600">
-              We&apos;ll show this information on your listing and in search
-              results.
+            <p className="mt-2 text-sm text-gray-600">
+              Guests pay with the bank and e-wallet methods set up under
+              Payment methods on the admin page.
             </p>
-          </div>
-        );
+          </section>
 
-      case "stand-out":
-        return (
-          <IntroStep
-            step={2}
-            title="Make your place stand out"
-            body="In this step, you'll add some of the amenities your place offers, plus 5 or more photos. Then, you'll create a title and description."
-            image="https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?w=1200"
-          />
-        );
+          <label className="flex items-start gap-3 rounded-xl border border-gray-200 p-4">
+            <input
+              type="checkbox"
+              checked={showNow}
+              onChange={(e) => setShowNow(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-primary-600"
+            />
+            <span className="text-sm text-gray-900">
+              Show it to guests now
+              <span className="block text-gray-600">
+                Untick to save it as a draft that guests can&apos;t see.
+              </span>
+            </span>
+          </label>
 
-      case "amenities":
-        return (
-          <div>
-            <StepHeading
-              title="Tell guests what your place has to offer"
-              subtitle="You can add more amenities after you publish your listing."
-            />
-            <h2 className="mb-3 font-semibold text-gray-900">
-              What about these guest favourites?
-            </h2>
-            <MultiSelectGrid
-              options={GUEST_FAVOURITE_AMENITIES}
-              values={draft.amenities}
-              onChange={(v) => set("amenities", v)}
-            />
-
-            <h2 className="mb-3 mt-10 font-semibold text-gray-900">
-              Do you have any standout amenities?
-            </h2>
-            <MultiSelectGrid
-              options={STANDOUT_AMENITIES}
-              values={draft.amenities}
-              onChange={(v) => set("amenities", v)}
-            />
-
-            <h2 className="mb-3 mt-10 font-semibold text-gray-900">
-              Do you have any of these safety items?
-            </h2>
-            <MultiSelectGrid
-              options={SAFETY_AMENITIES}
-              values={draft.amenities}
-              onChange={(v) => set("amenities", v)}
-            />
-          </div>
-        );
-
-      case "photos":
-        return (
-          <div>
-            <StepHeading
-              title="Add some photos of your place"
-              subtitle={`You'll need ${MIN_PHOTOS} photos to get started. You can add more or make changes later.`}
-            />
-            <PhotosStep
-              photos={draft.photos}
-              onChange={(v) => set("photos", v)}
-              minPhotos={MIN_PHOTOS}
-            />
-          </div>
-        );
-
-      case "title":
-        return (
-          <div>
-            <StepHeading
-              title="Now, let's give your place a title"
-              subtitle="Short titles work best. Have fun with it — you can always change it later."
-            />
-            <TextStep
-              value={draft.title}
-              onChange={(v) => set("title", v)}
-              max={TITLE_MAX}
-              rows={3}
-            />
-          </div>
-        );
-
-      case "description-highlights":
-        return (
-          <div>
-            <StepHeading
-              title="Next, let's describe your place"
-              subtitle={`Choose up to ${MAX_HIGHLIGHTS} highlights. We'll use these to get your description started.`}
-            />
-            <ChipSelect
-              options={HIGHLIGHTS}
-              values={draft.highlights}
-              onChange={(v) => set("highlights", v)}
-              max={MAX_HIGHLIGHTS}
-            />
-          </div>
-        );
-
-      case "description":
-        return (
-          <div>
-            <StepHeading
-              title="Create your description"
-              subtitle="Share what makes your place special."
-            />
-            <TextStep
-              value={draft.description}
-              onChange={(v) => set("description", v)}
-              max={DESCRIPTION_MAX}
-              rows={8}
-              placeholder="You'll have a great time at this comfortable place to stay."
-            />
-          </div>
-        );
-
-      case "finish-setup":
-        return (
-          <IntroStep
-            step={3}
-            title="Finish up and publish"
-            body="Finally, you'll choose booking settings, set up pricing, and publish your listing."
-            image="https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?w=1200"
-          />
-        );
-
-      case "instant-book":
-        return (
-          <div>
-            <StepHeading
-              title="Pick your booking settings"
-              subtitle="You can change this at any time."
-            />
-            <ChoiceList
-              options={BOOKING_SETTINGS}
-              value={draft.instantBook}
-              onChange={(v) => set("instantBook", v)}
-            />
-          </div>
-        );
-
-      case "pricing":
-        return (
-          <div>
-            <StepHeading
-              title="Now, set your price"
-              subtitle="You can change it at any time."
-            />
-            <div className="space-y-4">
-              <div className="rounded-xl border border-gray-200 p-5">
-                <label
-                  htmlFor="basePrice"
-                  className="block text-sm text-gray-600"
-                >
-                  Base price per night (₱)
-                </label>
-                <input
-                  id="basePrice"
-                  type="number"
-                  min={1}
-                  value={draft.basePrice}
-                  onChange={(e) => set("basePrice", Number(e.target.value))}
-                  className="mt-1 w-full border-0 p-0 text-3xl font-bold text-gray-900 focus:outline-none focus:ring-0"
-                />
-              </div>
-
-              <div className="rounded-xl border border-gray-200 p-5">
-                <label
-                  htmlFor="weekendAdjustment"
-                  className="block text-sm text-gray-600"
-                >
-                  Weekend adjustment (%)
-                </label>
-                <div className="flex items-baseline justify-between">
-                  <input
-                    id="weekendAdjustment"
-                    type="number"
-                    value={draft.weekendAdjustment}
-                    onChange={(e) =>
-                      set("weekendAdjustment", Number(e.target.value))
-                    }
-                    className="mt-1 w-32 border-0 p-0 text-3xl font-bold text-gray-900 focus:outline-none focus:ring-0"
-                  />
-                  <span className="text-sm text-gray-600">
-                    ₱
-                    {Math.round(
-                      draft.basePrice * (1 + draft.weekendAdjustment / 100)
-                    ).toLocaleString()}{" "}
-                    for Fri and Sat
-                  </span>
-                </div>
-              </div>
+          {error && (
+            <div role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+              {error}
             </div>
-          </div>
-        );
+          )}
 
-      case "payment":
-        return (
-          <div>
-            <StepHeading
-              title="How should guests pay you?"
-              subtitle="Guests transfer the total directly to you and submit a reference number, which you confirm. Fill in every field of a method to offer it — leave a method blank to skip it."
-            />
-
-            <div className="space-y-6">
-              {PAYMENT_METHODS.map((method) => {
-                const values = draft.paymentDetails[method.id] || {};
-
-                return (
-                  <section
-                    key={method.id}
-                    className="rounded-xl border border-gray-200 p-5"
-                  >
-                    <h2 className="font-semibold text-gray-900">
-                      {method.label}
-                    </h2>
-                    <p className="mt-1 text-sm text-gray-600">
-                      {method.description}
-                    </p>
-
-                    <div className="mt-4 space-y-3">
-                      {method.fields.map((field) => (
-                        <div key={field.key}>
-                          <label
-                            htmlFor={`${method.id}-${field.key}`}
-                            className="block text-sm font-medium text-gray-700"
-                          >
-                            {field.label}
-                          </label>
-                          <input
-                            id={`${method.id}-${field.key}`}
-                            type="text"
-                            value={values[field.key] || ""}
-                            placeholder={field.placeholder}
-                            onChange={(e) =>
-                              set("paymentDetails", {
-                                ...draft.paymentDetails,
-                                [method.id]: {
-                                  ...values,
-                                  [field.key]: e.target.value,
-                                },
-                              })
-                            }
-                            className="mt-1 w-full rounded-lg border border-gray-300 px-4 py-3 text-gray-900 focus:border-gray-900 focus:outline-none focus:ring-1 focus:ring-gray-900"
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
-
-            <p className="mt-6 text-sm text-gray-600">
-              These details are shown only to guests who have booked your place.
-            </p>
-          </div>
-        );
-
-      default:
-        return null;
-    }
-  }
+          <button
+            type="submit"
+            disabled={publishing || preparing || access !== "admin"}
+            className="w-full rounded-lg bg-primary-600 px-6 py-3 font-medium text-white transition-colors duration-200 hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {publishing ? "Saving..." : "Save listing"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
 }
