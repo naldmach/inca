@@ -216,6 +216,16 @@ export default function Navbar() {
                       >
                         Account settings
                       </Link>
+                      {user.role !== "admin" && (
+                        <Link
+                          href="/host"
+                          role="menuitem"
+                          onClick={() => setIsOpen(false)}
+                          className={menuItemClass("/host")}
+                        >
+                          Your listings
+                        </Link>
+                      )}
                       {user.role === "admin" && (
                         <Link
                           href="/admin"

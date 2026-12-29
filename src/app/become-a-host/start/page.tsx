@@ -57,6 +57,56 @@ const inputClass =
   "mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500";
 const labelClass = "block text-sm font-medium text-gray-700";
 
+interface StoredPhoto {
+  url: string;
+  path?: string;
+}
+
+interface SavedListing {
+  title: string;
+  description: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  price: number | string;
+  guests: number;
+  bedrooms: number;
+  bathrooms: number;
+  amenities: string[] | null;
+  images: StoredPhoto[] | null;
+  listing_details: Record<string, unknown> | null;
+}
+
+// Turns a saved listing back into the form's fields
+function draftFromListing(listing: SavedListing): Partial<ListingDraft> {
+  const d = listing.listing_details || {};
+  const unit = typeof d.unit === "string" ? d.unit : "";
+  const building = typeof d.building === "string" ? d.building : "";
+  // The address was saved as "unit, building, street"
+  const parts = (listing.address || "").split(", ");
+  if (unit && parts[0] === unit) parts.shift();
+  if (building && parts[0] === building) parts.shift();
+  const num = (v: unknown) => (typeof v === "number" ? v : null);
+  return {
+    title: listing.title || "",
+    description: listing.description || "",
+    propertyType: typeof d.property_type === "string" ? d.property_type : "Condo",
+    street: parts.join(", "),
+    unit,
+    building,
+    city: listing.city || "",
+    province: listing.state || "",
+    guests: listing.guests || 1,
+    bedrooms: listing.bedrooms ?? 1,
+    beds: num(d.beds) ?? 1,
+    bathroomsPrivate: listing.bathrooms || 1,
+    amenities: Array.isArray(listing.amenities) ? listing.amenities : [],
+    basePrice: Number(listing.price) || 0,
+    latitude: num(d.latitude),
+    longitude: num(d.longitude),
+  };
+}
+
 interface PlaceSuggestion {
   label: string;
   street: string;
@@ -82,7 +132,11 @@ export default function AddListingPage() {
   const [access, setAccess] = useState<Access>("checking");
   const [me, setMe] = useState<{ name: string; email: string } | null>(null);
   const [account, setAccount] = useState({ name: "", email: "", password: "" });
-  const [sentIn, setSentIn] = useState<string | null>(null);
+  const [sentIn, setSentIn] = useState<{ title: string; showing: boolean } | null>(null);
+  // Editing a listing that's already saved: ?edit=<id>
+  const [editId, setEditId] = useState<number | null>(null);
+  const [existing, setExisting] = useState<StoredPhoto[]>([]);
+  const [loadingEdit, setLoadingEdit] = useState(false);
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -147,11 +201,27 @@ export default function AddListingPage() {
   };
 
   useEffect(() => {
-    try {
-      const stored = sessionStorage.getItem(HOST_ADDRESS_KEY);
-      if (stored) setDraft((prev) => ({ ...prev, street: stored }));
-    } catch {
-      // sessionStorage can be unavailable in private browsing
+    const edit = Number(new URLSearchParams(window.location.search).get("edit"));
+    if (edit > 0) {
+      setEditId(edit);
+      setLoadingEdit(true);
+      fetch(`/api/host/listings/${edit}`)
+        .then(async (r) => {
+          const data = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(data.error || "Could not open this listing");
+          const listing = data.listing as SavedListing;
+          setDraft((prev) => ({ ...prev, ...draftFromListing(listing) }));
+          setExisting(Array.isArray(listing.images) ? listing.images : []);
+        })
+        .catch((err: Error) => setError(err.message))
+        .finally(() => setLoadingEdit(false));
+    } else {
+      try {
+        const stored = sessionStorage.getItem(HOST_ADDRESS_KEY);
+        if (stored) setDraft((prev) => ({ ...prev, street: stored }));
+      } catch {
+        // sessionStorage can be unavailable in private browsing
+      }
     }
 
     fetch("/api/auth/me")
@@ -177,7 +247,7 @@ export default function AddListingPage() {
     e.target.value = "";
     if (files.length === 0) return;
     setPreparing(true);
-    const room = MAX_PHOTOS - draft.photos.length;
+    const room = MAX_PHOTOS - existing.length - draft.photos.length;
     const shrunk = await Promise.all(files.slice(0, room).map(shrinkPhoto));
     setPreparing(false);
     setDraft((prev) => ({ ...prev, photos: [...prev.photos, ...shrunk] }));
@@ -204,13 +274,40 @@ export default function AddListingPage() {
     if (!draft.province.trim()) return "Enter the province";
     if (draft.guests < 1) return "Add at least one guest";
     if (!(draft.basePrice > 0)) return "Set a price per night";
-    if (draft.photos.length < 1) return "Add at least one photo";
+    if (existing.length + draft.photos.length < 1) return "Add at least one photo";
     if (access === "anon") {
       if (!account.name.trim()) return "Enter your name";
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(account.email.trim())) return "Enter a valid email";
       if (account.password.length < 8) return "Use a password of at least 8 characters";
     }
     return null;
+  };
+
+  const saveEdit = async (id: number) => {
+    try {
+      const form = new FormData();
+      form.append("draft", JSON.stringify({ ...draft, photos: undefined }));
+      form.append("keep", JSON.stringify(existing.map((p) => p.url)));
+      draft.photos.forEach((photo) => form.append("photos", photo));
+
+      const response = await fetch(`/api/host/listings/${id}`, { method: "PUT", body: form });
+      if (response.status === 413) {
+        setError("Those photos are too large together. Remove one or two and try again.");
+        return;
+      }
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        setError("Please log in again, then save your changes.");
+        return;
+      }
+      if (!response.ok) {
+        setError(data.error || "Could not save your changes");
+        return;
+      }
+      router.push(access === "admin" ? "/admin/properties" : "/host?saved=1");
+    } catch {
+      setError("Network error. Please try again.");
+    }
   };
 
   const publish = async (e: React.FormEvent) => {
@@ -223,6 +320,12 @@ export default function AddListingPage() {
 
     setPublishing(true);
     setError("");
+
+    if (editId) {
+      await saveEdit(editId);
+      setPublishing(false);
+      return;
+    }
 
     try {
       if (access === "anon") {
@@ -288,7 +391,7 @@ export default function AddListingPage() {
       if (access === "admin") {
         router.push("/admin/properties");
       } else {
-        setSentIn(draft.title.trim());
+        setSentIn({ title: draft.title.trim(), showing: data.property?.status === "active" });
         window.scrollTo({ top: 0 });
       }
     } catch {
@@ -303,13 +406,20 @@ export default function AddListingPage() {
       <div className="bg-white">
         <div className="mx-auto max-w-2xl px-4 py-16 sm:px-6 lg:px-8">
           <h1 className="text-3xl font-bold text-gray-900">Thanks, your listing is in</h1>
-          <p className="mt-4 text-gray-700">
-            The InCA Homes team will check &ldquo;{sentIn}&rdquo; and get in touch
-            {me ? ` at ${me.email}` : ""}. Guests will see it once it&apos;s approved.
-          </p>
+          {sentIn.showing ? (
+            <p className="mt-4 text-gray-700">
+              &ldquo;{sentIn.title}&rdquo; is showing to guests now.
+            </p>
+          ) : (
+            <p className="mt-4 text-gray-700">
+              The InCA Homes team will check &ldquo;{sentIn.title}&rdquo; and get in touch
+              {me ? ` at ${me.email}` : ""}. Guests will see it once it&apos;s approved.
+              After that, your next listings show to guests straight away.
+            </p>
+          )}
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/" className="btn-primary px-5 py-2.5">
-              Back to home
+            <Link href="/host" className="btn-primary px-5 py-2.5">
+              Your listings
             </Link>
             <Link href="/contact" className="btn-outline px-5 py-2.5">
               Send us a message
@@ -323,20 +433,41 @@ export default function AddListingPage() {
   return (
     <div className="bg-white">
       <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6 lg:px-8">
-        <h1 className="text-3xl font-bold text-gray-900">Add your place</h1>
+        <h1 className="text-3xl font-bold text-gray-900">
+          {editId ? "Edit your place" : "Add your place"}
+        </h1>
         <p className="mt-2 text-gray-600">
-          One page. Only the name, address, price and one photo are needed.
+          {editId
+            ? loadingEdit
+              ? "Opening your listing..."
+              : "Change what you need, then save."
+            : "One page. Only the name, address, price and one photo are needed."}
         </p>
 
-        {access === "member" && me && (
+        {access === "member" && me && !editId && (
           <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-5 text-sm text-gray-700">
-            Signed in as {me.name}. The InCA Homes team checks each new listing
-            before guests can see it.
+            Signed in as {me.name}. The InCA Homes team checks a host&apos;s
+            first listing before guests can see it.{" "}
+            <Link href="/host" className="font-medium text-primary-600 hover:text-primary-700">
+              Your listings
+            </Link>
+          </div>
+        )}
+
+        {access === "anon" && editId && (
+          <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-5 text-sm text-gray-700">
+            <Link
+              href={`/login?next=/become-a-host/start?edit=${editId}`}
+              className="font-medium text-primary-600 hover:text-primary-700"
+            >
+              Log in
+            </Link>{" "}
+            to edit this listing.
           </div>
         )}
 
         <form onSubmit={publish} noValidate className="mt-8 space-y-10">
-          {access === "anon" && (
+          {access === "anon" && !editId && (
             <section className="space-y-4 rounded-xl border border-gray-200 p-5">
               <div>
                 <h2 className="text-sm font-semibold text-gray-900">Your account</h2>
@@ -566,20 +697,41 @@ export default function AddListingPage() {
                 {preparing ? "Preparing photos..." : "Add photos"}
               </span>
               <span className="mt-2 text-xs text-gray-600">
-                {draft.photos.length} of {MAX_PHOTOS} added. The first one is the cover.
+                {existing.length + draft.photos.length} of {MAX_PHOTOS} added. The first one is the cover.
               </span>
               <input
                 type="file"
                 accept="image/*"
                 multiple
                 onChange={addPhotos}
-                disabled={preparing || draft.photos.length >= MAX_PHOTOS}
+                disabled={preparing || existing.length + draft.photos.length >= MAX_PHOTOS}
                 className="sr-only"
               />
             </label>
 
-            {draft.photos.length > 0 && (
+            {existing.length + draft.photos.length > 0 && (
               <ul className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4">
+                {existing.map((photo, index) => (
+                  <li
+                    key={photo.url}
+                    className="relative overflow-hidden rounded-lg border border-gray-200"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={photo.url}
+                      alt={`Listing photo ${index + 1}`}
+                      className="aspect-square w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setExisting((prev) => prev.filter((p) => p.url !== photo.url))}
+                      aria-label={`Remove photo ${index + 1}`}
+                      className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow-sm hover:bg-white"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </li>
+                ))}
                 {draft.photos.map((photo, index) => (
                   <li
                     key={`${photo.name}-${index}`}
@@ -588,7 +740,7 @@ export default function AddListingPage() {
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={URL.createObjectURL(photo)}
-                      alt={`Listing photo ${index + 1}`}
+                      alt={`Listing photo ${existing.length + index + 1}`}
                       className="aspect-square w-full object-cover"
                     />
                     <button
@@ -665,7 +817,7 @@ export default function AddListingPage() {
             </p>
           </section>
 
-          {access === "admin" && (
+          {access === "admin" && !editId && (
           <label className="flex items-start gap-3 rounded-xl border border-gray-200 p-4">
             <input
               type="checkbox"
@@ -690,10 +842,18 @@ export default function AddListingPage() {
 
           <button
             type="submit"
-            disabled={publishing || preparing || access === "checking"}
+            disabled={
+              publishing || preparing || loadingEdit || access === "checking" || (Boolean(editId) && access === "anon")
+            }
             className="w-full rounded-lg bg-primary-600 px-6 py-3 font-medium text-white transition-colors duration-200 hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {publishing ? "Sending..." : access === "admin" ? "Save listing" : "Send my listing"}
+            {publishing
+              ? "Saving..."
+              : editId
+                ? "Save changes"
+                : access === "admin"
+                  ? "Save listing"
+                  : "Send my listing"}
           </button>
         </form>
       </div>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getCommissionPercent } from "@/lib/host-earnings";
 import { verifyToken } from "@/lib/auth";
 
 // Force dynamic rendering for this route
@@ -70,9 +71,15 @@ export async function PATCH(
       );
     }
 
+    // A confirmed payment keeps the admin's percentage at that moment, so a
+    // later change to the setting doesn't change what the host is owed.
     const updates =
       body.action === "confirm"
-        ? { payment_status: "confirmed", status: "confirmed" }
+        ? {
+            payment_status: "confirmed",
+            status: "confirmed",
+            commission_percent: await getCommissionPercent(supabase),
+          }
         : { payment_status: "rejected", status: "pending" };
 
     const { data: updated, error } = await supabase

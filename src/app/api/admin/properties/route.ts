@@ -57,6 +57,26 @@ export async function PATCH(request: NextRequest) {
   }
 
   const supabase = createAdminClient();
+
+  // Approving a host's first listing lets their later listings show to
+  // guests without waiting
+  if (status === "active") {
+    const { data: listing } = await supabase
+      .from("properties")
+      .select("status, user_id")
+      .eq("id", id)
+      .maybeSingle();
+    if (listing?.status === "pending" && listing.user_id) {
+      const { error: approveError } = await supabase
+        .from("users")
+        .update({ host_approved_at: new Date().toISOString() })
+        .eq("id", listing.user_id)
+        .neq("role", "admin")
+        .is("host_approved_at", null);
+      if (approveError) console.error("Could not mark host approved:", approveError.message);
+    }
+  }
+
   const { data, error } = await supabase
     .from("properties")
     .update({ status })

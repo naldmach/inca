@@ -114,7 +114,7 @@ export default function PropertiesPage() {
             <p className="mt-1 text-gray-600">
               {waiting > 0
                 ? `${waiting} sent in by hosts ${waiting === 1 ? "is" : "are"} waiting for you to check.`
-                : "Listings sent in by hosts wait here until you approve them."}
+                : "A host's first listing waits here until you approve it."}
             </p>
           </div>
           <button
@@ -210,6 +210,12 @@ export default function PropertiesPage() {
                           {property.status === "pending" ? "Approve and show" : "Show to guests"}
                         </button>
                       )}
+                      <Link
+                        href={`/become-a-host/start?edit=${property.id}`}
+                        className="btn-outline px-3 py-1.5 text-sm"
+                      >
+                        Edit
+                      </Link>
                     </div>
                   </div>
                 </div>
