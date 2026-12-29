@@ -22,6 +22,9 @@ const tabs = [
 export default function Navbar() {
   const [isOpen, setIsOpen] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
+  // False until the first session check returns, so links that depend on
+  // who is logged in don't flash on reload
+  const [sessionChecked, setSessionChecked] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
   const router = useRouter();
@@ -50,6 +53,8 @@ export default function Navbar() {
         }
       } catch {
         if (!cancelled) setUser(null);
+      } finally {
+        if (!cancelled) setSessionChecked(true);
       }
     };
 
@@ -152,7 +157,7 @@ export default function Navbar() {
 
           {/* Right cluster */}
           <div className="flex items-center gap-1">
-            {user?.role !== "admin" && (
+            {sessionChecked && (!user || user.role === "guest") && (
               <Link
                 href="/become-a-host"
                 className="hidden md:block rounded-full px-4 py-2 text-sm font-semibold text-ink-800 hover:bg-ink-50 transition-colors duration-200"
@@ -236,7 +241,7 @@ export default function Navbar() {
                           Admin dashboard
                         </Link>
                       )}
-                      {user.role !== "admin" && (
+                      {user.role === "guest" && (
                         <>
                           <div className="my-2 border-t border-gray-200" />
                           {hostPromo}
