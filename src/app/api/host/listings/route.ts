@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyToken } from "@/lib/auth";
 import { uploadPropertyImage } from "@/lib/storage";
 import { toListingDetails, type ListingDraft } from "@/lib/listing-wizard";
+import { enforceRateLimit } from "@/lib/rate-limit";
 
 // Force dynamic rendering for this route
 export const dynamic = "force-dynamic";
@@ -18,10 +19,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid token" }, { status: 401 });
   }
 
-  // Publishing writes to the shared properties table, so it stays behind the
-  // same admin gate as every other mutating route.
-  if (decoded.role !== "admin") {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  // Anyone with an account can send a listing in. Only the admin's listings
+  // can go straight to guests; everyone else's wait as "pending" until the
+  // admin approves them on /admin/properties, because guests pay through the
+  // site's own payment methods.
+  const isAdmin = decoded.role === "admin";
+  if (!isAdmin) {
+    const limited = await enforceRateLimit(request, "host-listing", 5, 86400);
+    if (limited) return limited;
   }
 
   try {
@@ -87,7 +92,7 @@ export async function POST(request: NextRequest) {
         amenities: draft.amenities || [],
         images: uploaded,
         // The one-page form can show the listing to guests straight away
-        status: draft.publishNow === true ? "active" : "draft",
+        status: isAdmin ? (draft.publishNow === true ? "active" : "draft") : "pending",
         user_id: decoded.id,
         listing_details: toListingDetails(draft),
       })
@@ -107,6 +112,17 @@ export async function POST(request: NextRequest) {
       }
 
       return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    if (!isAdmin) {
+      // Tell the admin in Messages so a new listing doesn't sit unseen
+      const { error: noteError } = await supabase.from("contact_messages").insert({
+        first_name: (decoded.name || "New host").slice(0, 100),
+        email: decoded.email,
+        subject: "New listing to review",
+        message: `${decoded.name || decoded.email} sent in "${draft.title.trim()}" in ${draft.city.trim()}. Open Properties on the admin page to approve it or keep it hidden.`.slice(0, 5000),
+      });
+      if (noteError) console.error("Could not save review note:", noteError.message);
     }
 
     return NextResponse.json({ property }, { status: 201 });

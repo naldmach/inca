@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Edit, Trash2, Eye, MoreVertical } from "lucide-react";
+import Link from "next/link";
 import Image from "next/image";
+import { ArrowLeft, Eye, Plus } from "lucide-react";
 
 interface Property {
   id: number;
@@ -14,203 +15,201 @@ interface Property {
   bedrooms: number;
   bathrooms: number;
   status: string;
-  images: Array<{ url: string; is_primary: boolean }>;
+  images: Array<{ url: string; is_primary: boolean }> | null;
   created_at: string;
+  owner: { name: string; email: string; role: string } | null;
 }
+
+const STATUS_LABEL: Record<string, string> = {
+  active: "Showing",
+  pending: "Waiting for review",
+  draft: "Draft",
+  inactive: "Hidden",
+};
+
+const STATUS_COLOR: Record<string, string> = {
+  active: "bg-success-100 text-success-800",
+  pending: "bg-warning-100 text-warning-800",
+  draft: "bg-gray-100 text-gray-800",
+  inactive: "bg-gray-100 text-gray-800",
+};
 
 export default function PropertiesPage() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState<number | null>(null);
   const router = useRouter();
 
-  useEffect(() => {
-    fetchProperties();
-  }, []);
-
-  const fetchProperties = async () => {
+  const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/properties?status=all");
-      if (response.ok) {
-        const data = await response.json();
-        setProperties(data.properties || []);
-      } else {
-        setError("Failed to fetch properties");
+      const response = await fetch("/api/admin/properties");
+      if (response.status === 401 || response.status === 403) {
+        router.push("/admin/login");
+        return;
       }
-    } catch (err) {
-      setError("Network error");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(data.error || "Could not load listings");
+        return;
+      }
+      setProperties(data.properties || []);
+    } catch {
+      setError("Network error loading listings.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [router]);
 
-  const handleDelete = async (id: number) => {
-    if (!confirm("Are you sure you want to delete this property?")) {
-      return;
-    }
+  useEffect(() => {
+    load();
+  }, [load]);
 
+  const setStatus = async (id: number, status: string) => {
+    setBusyId(id);
+    setError("");
     try {
-      const response = await fetch(`/api/properties/${id}`, {
-        method: "DELETE",
+      const response = await fetch("/api/admin/properties", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
       });
-
-      if (response.ok) {
-        setProperties(properties.filter((p) => p.id !== id));
-      } else {
-        alert("Failed to delete property");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(data.error || "Could not change that listing");
+        return;
       }
-    } catch (error) {
-      alert("Network error");
+      setProperties((prev) => prev.map((p) => (p.id === id ? { ...p, status } : p)));
+    } catch {
+      setError("Network error. Try again.");
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case "active":
-        return "bg-success-100 text-success-800";
-      case "draft":
-        return "bg-warning-100 text-warning-800";
-      case "inactive":
-        return "bg-gray-100 text-gray-800";
-      default:
-        return "bg-gray-100 text-gray-800";
-    }
-  };
+  const waiting = properties.filter((p) => p.status === "pending").length;
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading properties...</p>
-        </div>
+      <div className="flex min-h-screen items-center justify-center">
+        <p className="text-gray-600">Loading listings...</p>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header */}
-      <div className="bg-white shadow-sm border-b">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center py-6">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">Properties</h1>
-              <p className="text-gray-600">Manage your property listings</p>
-            </div>
-            <button
-              onClick={() => router.push("/admin/properties/new")}
-              className="btn-primary flex items-center"
-            >
-              <Plus className="h-4 w-4 mr-2" />
-              Add Property
-            </button>
-          </div>
-        </div>
-      </div>
+    <div className="min-h-screen">
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <Link
+          href="/admin"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-700 hover:text-primary-600"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Dashboard
+        </Link>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="font-display text-3xl font-semibold text-ink-900">Properties</h1>
+            <p className="mt-1 text-gray-600">
+              {waiting > 0
+                ? `${waiting} sent in by hosts ${waiting === 1 ? "is" : "are"} waiting for you to check.`
+                : "Listings sent in by hosts wait here until you approve them."}
+            </p>
+          </div>
+          <button
+            onClick={() => router.push("/become-a-host/start")}
+            className="btn-primary flex items-center"
+          >
+            <Plus className="mr-2 h-4 w-4" />
+            Add a listing
+          </button>
+        </div>
+
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-md mb-6">
+          <div className="mt-6 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-red-700">
             {error}
           </div>
         )}
 
         {properties.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="bg-gray-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Plus className="h-8 w-8 text-gray-400" />
-            </div>
-            <h3 className="text-lg font-medium text-gray-900 mb-2">
-              No properties yet
-            </h3>
-            <p className="text-gray-600 mb-6">
-              Get started by adding your first property
-            </p>
-            <button
-              onClick={() => router.push("/admin/properties/new")}
-              className="btn-primary"
-            >
-              Add Your First Property
-            </button>
-          </div>
+          <p className="mt-10 text-center text-gray-600">No listings yet.</p>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
             {properties.map((property) => {
               const primaryImage =
-                property.images?.find((img) => img.is_primary) ||
-                property.images?.[0];
+                property.images?.find((img) => img.is_primary) || property.images?.[0];
+              const busy = busyId === property.id;
 
               return (
                 <div key={property.id} className="card-hover">
                   <div className="relative h-48">
                     {primaryImage ? (
-                      <Image
-                        src={primaryImage.url}
-                        alt={property.title}
-                        fill
-                        className="object-cover"
-                      />
+                      <Image src={primaryImage.url} alt={property.title} fill className="object-cover" />
                     ) : (
-                      <div className="w-full h-full bg-gray-200 flex items-center justify-center">
-                        <span className="text-gray-500">No image</span>
+                      <div className="flex h-full w-full items-center justify-center bg-gray-200">
+                        <span className="text-gray-500">No photo</span>
                       </div>
                     )}
-                    <div className="absolute top-2 right-2">
-                      <span
-                        className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(
-                          property.status
-                        )}`}
-                      >
-                        {property.status}
-                      </span>
-                    </div>
+                    <span
+                      className={`absolute right-2 top-2 rounded-full px-2 py-1 text-xs font-medium ${
+                        STATUS_COLOR[property.status] || STATUS_COLOR.draft
+                      }`}
+                    >
+                      {STATUS_LABEL[property.status] || property.status}
+                    </span>
                   </div>
 
                   <div className="p-4">
-                    <h3 className="font-semibold text-lg text-gray-900 mb-2 line-clamp-2">
+                    <h3 className="mb-1 line-clamp-2 text-lg font-semibold text-gray-900">
                       {property.title}
                     </h3>
-                    <p className="text-gray-600 mb-2">{property.location}</p>
+                    <p className="text-gray-600">{property.location}</p>
+                    {property.owner && property.owner.role !== "admin" && (
+                      <p className="mt-1 text-sm text-gray-600">
+                        From {property.owner.name}{" "}
+                        <a href={`mailto:${property.owner.email}`} className="text-primary-600 hover:underline">
+                          {property.owner.email}
+                        </a>
+                      </p>
+                    )}
 
-                    <div className="flex items-center justify-between text-sm text-gray-600 mb-3">
+                    <div className="mt-3 flex items-center justify-between text-sm text-gray-600">
                       <span>{property.bedrooms} bed</span>
                       <span>{property.bathrooms} bath</span>
                       <span>{property.guests} guests</span>
+                      <span className="font-semibold text-primary-600">₱{property.price}/night</span>
                     </div>
 
-                    <div className="flex items-center justify-between">
-                      <span className="text-lg font-bold text-primary-600">
-                        ₱{property.price}/night
-                      </span>
-
-                      <div className="flex items-center space-x-2">
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      {property.status === "active" ? (
+                        <>
+                          <Link
+                            href={`/properties/${property.id}`}
+                            className="btn-outline inline-flex items-center px-3 py-1.5 text-sm"
+                          >
+                            <Eye className="mr-1.5 h-4 w-4" />
+                            View
+                          </Link>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setStatus(property.id, "inactive")}
+                            className="btn-outline px-3 py-1.5 text-sm disabled:opacity-50"
+                          >
+                            Hide from guests
+                          </button>
+                        </>
+                      ) : (
                         <button
-                          onClick={() =>
-                            router.push(`/properties/${property.id}`)
-                          }
-                          className="p-2 text-gray-400 hover:text-gray-600"
-                          title="View"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setStatus(property.id, "active")}
+                          className="btn-primary px-3 py-1.5 text-sm disabled:opacity-50"
                         >
-                          <Eye className="h-4 w-4" />
+                          {property.status === "pending" ? "Approve and show" : "Show to guests"}
                         </button>
-                        <button
-                          onClick={() =>
-                            router.push(`/admin/properties/${property.id}/edit`)
-                          }
-                          className="p-2 text-gray-400 hover:text-primary-600"
-                          title="Edit"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(property.id)}
-                          className="p-2 text-gray-400 hover:text-red-600"
-                          title="Delete"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
+                      )}
                     </div>
                   </div>
                 </div>

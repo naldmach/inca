@@ -28,7 +28,9 @@ export default function LoginPage() {
       const data = await response.json();
 
       if (response.ok) {
-        router.push("/");
+        // Go back to the page that sent them here, but only within this site
+        const next = new URLSearchParams(window.location.search).get("next") || "";
+        router.push(next.startsWith("/") && !next.startsWith("//") ? next : "/");
         router.refresh();
       } else {
         setError(data.error || "Login failed");

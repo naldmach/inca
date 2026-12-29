@@ -49,7 +49,9 @@ async function shrinkPhoto(file: File): Promise<File> {
   }
 }
 
-type Access = "checking" | "admin" | "other";
+// admin: listings can go straight to guests. member: signed in, listing waits
+// for the admin to approve. anon: the form makes a host account first.
+type Access = "checking" | "admin" | "member" | "anon";
 
 const inputClass =
   "mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-gray-900 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500";
@@ -78,6 +80,9 @@ export default function AddListingPage() {
   });
   const [showNow, setShowNow] = useState(true);
   const [access, setAccess] = useState<Access>("checking");
+  const [me, setMe] = useState<{ name: string; email: string } | null>(null);
+  const [account, setAccount] = useState({ name: "", email: "", password: "" });
+  const [sentIn, setSentIn] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -151,8 +156,15 @@ export default function AddListingPage() {
 
     fetch("/api/auth/me")
       .then((r) => (r.ok ? r.json() : null))
-      .then((me) => setAccess(me?.user?.role === "admin" ? "admin" : "other"))
-      .catch(() => setAccess("other"));
+      .then((data) => {
+        if (!data?.user) {
+          setAccess("anon");
+          return;
+        }
+        setMe({ name: data.user.name, email: data.user.email });
+        setAccess(data.user.role === "admin" ? "admin" : "member");
+      })
+      .catch(() => setAccess("anon"));
   }, []);
 
   const set = <K extends keyof ListingDraft>(key: K, value: ListingDraft[K]) => {
@@ -193,6 +205,11 @@ export default function AddListingPage() {
     if (draft.guests < 1) return "Add at least one guest";
     if (!(draft.basePrice > 0)) return "Set a price per night";
     if (draft.photos.length < 1) return "Add at least one photo";
+    if (access === "anon") {
+      if (!account.name.trim()) return "Enter your name";
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(account.email.trim())) return "Enter a valid email";
+      if (account.password.length < 8) return "Use a password of at least 8 characters";
+    }
     return null;
   };
 
@@ -208,6 +225,26 @@ export default function AddListingPage() {
     setError("");
 
     try {
+      if (access === "anon") {
+        const signup = await fetch("/api/auth/signup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...account, asHost: true }),
+        });
+        const made = await signup.json().catch(() => ({}));
+        if (signup.status === 409) {
+          setError("That email already has an account. Log in first, then send your listing.");
+          return;
+        }
+        if (!signup.ok) {
+          setError(made.error || "Could not make your account");
+          return;
+        }
+        setMe({ name: account.name.trim(), email: account.email.trim().toLowerCase() });
+        setAccess("member");
+        setAccount((prev) => ({ ...prev, password: "" }));
+      }
+
       const form = new FormData();
       form.append(
         "draft",
@@ -228,8 +265,12 @@ export default function AddListingPage() {
       const data = await response.json().catch(() => ({}));
 
       if (response.status === 401 || response.status === 403) {
-        setAccess("other");
-        setError("Log in with the InCA Homes admin account to add a listing.");
+        setAccess("anon");
+        setError("Please log in again, then send your listing.");
+        return;
+      }
+      if (response.status === 429) {
+        setError("You've sent in several listings today. Please try again tomorrow.");
         return;
       }
 
@@ -244,13 +285,40 @@ export default function AddListingPage() {
         // ignore
       }
 
-      router.push("/admin/properties");
+      if (access === "admin") {
+        router.push("/admin/properties");
+      } else {
+        setSentIn(draft.title.trim());
+        window.scrollTo({ top: 0 });
+      }
     } catch {
       setError("Network error. Please try again.");
     } finally {
       setPublishing(false);
     }
   };
+
+  if (sentIn) {
+    return (
+      <div className="bg-white">
+        <div className="mx-auto max-w-2xl px-4 py-16 sm:px-6 lg:px-8">
+          <h1 className="text-3xl font-bold text-gray-900">Thanks, your listing is in</h1>
+          <p className="mt-4 text-gray-700">
+            The InCA Homes team will check &ldquo;{sentIn}&rdquo; and get in touch
+            {me ? ` at ${me.email}` : ""}. Guests will see it once it&apos;s approved.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Link href="/" className="btn-primary px-5 py-2.5">
+              Back to home
+            </Link>
+            <Link href="/contact" className="btn-outline px-5 py-2.5">
+              Send us a message
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-white">
@@ -260,21 +328,73 @@ export default function AddListingPage() {
           One page. Only the name, address, price and one photo are needed.
         </p>
 
-        {access === "other" && (
+        {access === "member" && me && (
           <div className="mt-6 rounded-xl border border-gray-200 bg-gray-50 p-5 text-sm text-gray-700">
-            Listings are added by the InCA Homes team.{" "}
-            <Link href="/login" className="font-medium text-primary-600 underline">
-              Log in with the admin account
-            </Link>{" "}
-            to add one, or{" "}
-            <Link href="/contact" className="font-medium text-primary-600 underline">
-              send us a message
-            </Link>{" "}
-            about your place.
+            Signed in as {me.name}. The InCA Homes team checks each new listing
+            before guests can see it.
           </div>
         )}
 
         <form onSubmit={publish} noValidate className="mt-8 space-y-10">
+          {access === "anon" && (
+            <section className="space-y-4 rounded-xl border border-gray-200 p-5">
+              <div>
+                <h2 className="text-sm font-semibold text-gray-900">Your account</h2>
+                <p className="mt-1 text-sm text-gray-600">
+                  So the team can reach you about your listing. Have one already?{" "}
+                  <Link
+                    href="/login?next=/become-a-host/start"
+                    className="font-medium text-primary-600 hover:text-primary-700"
+                  >
+                    Log in
+                  </Link>
+                </p>
+              </div>
+              <div>
+                <label htmlFor="host-name" className={labelClass}>
+                  Your name
+                </label>
+                <input
+                  id="host-name"
+                  type="text"
+                  autoComplete="name"
+                  value={account.name}
+                  onChange={(e) => setAccount((a) => ({ ...a, name: e.target.value }))}
+                  className={inputClass}
+                />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="host-email" className={labelClass}>
+                    Email
+                  </label>
+                  <input
+                    id="host-email"
+                    type="email"
+                    autoComplete="email"
+                    value={account.email}
+                    onChange={(e) => setAccount((a) => ({ ...a, email: e.target.value }))}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="host-password" className={labelClass}>
+                    Password
+                  </label>
+                  <input
+                    id="host-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={account.password}
+                    onChange={(e) => setAccount((a) => ({ ...a, password: e.target.value }))}
+                    placeholder="At least 8 characters"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+            </section>
+          )}
+
           <section className="space-y-4">
             <h2 className="text-sm font-semibold text-gray-900">1. Your place</h2>
 
@@ -540,11 +660,12 @@ export default function AddListingPage() {
               className={inputClass}
             />
             <p className="mt-2 text-sm text-gray-600">
-              Guests pay with the bank and e-wallet methods set up under
-              Payment methods on the admin page.
+              Guests pay by bank transfer or e-wallet, and the InCA Homes
+              team confirms each payment.
             </p>
           </section>
 
+          {access === "admin" && (
           <label className="flex items-start gap-3 rounded-xl border border-gray-200 p-4">
             <input
               type="checkbox"
@@ -559,6 +680,7 @@ export default function AddListingPage() {
               </span>
             </span>
           </label>
+          )}
 
           {error && (
             <div role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -568,10 +690,10 @@ export default function AddListingPage() {
 
           <button
             type="submit"
-            disabled={publishing || preparing || access !== "admin"}
+            disabled={publishing || preparing || access === "checking"}
             className="w-full rounded-lg bg-primary-600 px-6 py-3 font-medium text-white transition-colors duration-200 hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {publishing ? "Saving..." : "Save listing"}
+            {publishing ? "Sending..." : access === "admin" ? "Save listing" : "Send my listing"}
           </button>
         </form>
       </div>

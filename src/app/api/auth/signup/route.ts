@@ -59,9 +59,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // The role is fixed here and never read from the request body, so this
-    // endpoint cannot be used to create an admin.
-    const user = await createUser(email, password, name, "guest");
+    // The role is never copied from the request body, so this endpoint
+    // cannot be used to create an admin. The host form asks for a host
+    // account, which can only send listings in for the admin to check.
+    const role = body.asHost === true ? "host" : "guest";
+    const user = await createUser(email, password, name, role);
 
     if (!user) {
       return NextResponse.json(

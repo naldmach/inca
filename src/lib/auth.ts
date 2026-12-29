@@ -100,7 +100,7 @@ export async function createUser(
   email: string,
   password: string,
   name: string,
-  role: 'admin' | 'guest' = 'guest'
+  role: 'admin' | 'host' | 'guest' = 'guest'
 ): Promise<User | null> {
   const supabase = createAdminClient();
 
